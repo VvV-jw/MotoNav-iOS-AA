@@ -42,7 +42,7 @@ final class AppPagesUITests: XCTestCase {
         XCTAssertTrue(swap.isEnabled && swap.isHittable)
         swap.tap()
         assertValue("1", for: swap)
-        XCTAssertTrue(app.staticTexts["按键已同步"].exists)
+        XCTAssertTrue(app.staticTexts["按键已同步"].waitForExistence(timeout: 3))
         swap.tap()
         assertValue("0", for: swap)
         goBack(app)
@@ -78,7 +78,7 @@ final class AppPagesUITests: XCTestCase {
     }
 
     private func selectTab(_ title: String, app: XCUIApplication) {
-        let tab = app.tabBars.buttons[title]
+        let tab = app.tabBars.buttons.matching(NSPredicate(format: "label == %@", title)).firstMatch
         XCTAssertTrue(tab.waitForExistence(timeout: 5), "Missing native tab: \(title)")
         XCTAssertTrue(tab.isHittable)
         tab.tap()
@@ -204,7 +204,8 @@ final class AppPagesUITests: XCTestCase {
         for scene in ["page-home-large-font", "page-home-cruising-large-font"] {
             let app = launch(scene)
             for title in ["导航", "圆屏", "设置"] {
-                XCTAssertTrue(app.tabBars.buttons[title].isHittable)
+                let tab = app.tabBars.buttons.matching(NSPredicate(format: "label == %@", title)).firstMatch
+                XCTAssertTrue(tab.isHittable)
             }
             if scene.contains("cruising") {
                 XCTAssertTrue(app.buttons["cruise.map.refresh"].isHittable)
@@ -328,8 +329,8 @@ final class AppPagesUITests: XCTestCase {
         let result = app.buttons.containing(.staticText, identifier: "测试目的地").firstMatch
         XCTAssertTrue(result.waitForExistence(timeout: 5)); result.tap()
         let picker = app.segmentedControls["home.travelMode"]
-        XCTAssertTrue(picker.buttons["摩托车"].exists)
-        XCTAssertTrue(picker.buttons["汽车"].exists)
+        XCTAssertTrue(picker.buttons.matching(NSPredicate(format: "label == %@", "摩托车")).firstMatch.exists)
+        XCTAssertTrue(picker.buttons.matching(NSPredicate(format: "label == %@", "汽车")).firstMatch.exists)
         XCTAssertTrue(app.textFields["sdk.motorcycle.plate"].waitForExistence(timeout: 5))
         XCTAssertEqual(app.webViews.count, 0, "SDK planning never opens the old web route flow")
         XCTAssertTrue(app.staticTexts["目的地：测试目的地"].exists)
@@ -366,7 +367,7 @@ final class AppPagesUITests: XCTestCase {
         app.buttons["device.sheet.search"].tap()
         XCTAssertTrue(status.label.contains("未连接"))
         goBack(app)
-        XCTAssertTrue(app.tabBars.buttons["导航"].isHittable)
+        XCTAssertTrue(app.tabBars.buttons.matching(NSPredicate(format: "label == %@", "导航")).firstMatch.isHittable)
         XCTAssertNotEqual(app.descendants(matching: .any).matching(identifier: "device.battery").firstMatch.value as? String, "83%")
     }
 
@@ -387,11 +388,13 @@ final class AppPagesUITests: XCTestCase {
         XCTAssertTrue(app.textFields["home.search"].isHittable)
         XCTAssertEqual(app.tabBars.buttons.count, 3)
         for title in ["导航", "圆屏", "设置"] {
-            XCTAssertTrue(app.tabBars.buttons[title].isHittable)
+            let tab = app.tabBars.buttons.matching(NSPredicate(format: "label == %@", title)).firstMatch
+            XCTAssertTrue(tab.isHittable)
         }
-        XCTAssertFalse(app.tabBars.buttons["圆屏显示"].exists)
-        XCTAssertFalse(app.tabBars.buttons["导航语音"].exists)
-        XCTAssertFalse(app.tabBars.buttons["地图 Key"].exists)
+        for staleTitle in ["圆屏显示", "导航语音", "地图 Key"] {
+            XCTAssertFalse(app.tabBars.buttons.matching(
+                NSPredicate(format: "label == %@", staleTitle)).firstMatch.exists)
+        }
         recordScreen("three-tabs-map-home", app: app)
     }
 
