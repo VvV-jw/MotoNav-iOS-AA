@@ -40,10 +40,10 @@ final class AppPagesUITests: XCTestCase {
             app.swipeUp()
         }
         XCTAssertTrue(swap.isEnabled && swap.isHittable)
-        swap.tap()
+        swap.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
         assertValue("1", for: swap)
         XCTAssertTrue(app.staticTexts["按键已同步"].waitForExistence(timeout: 3))
-        swap.tap()
+        swap.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
         assertValue("0", for: swap)
         goBack(app)
         selectTab("设置", app: app)
