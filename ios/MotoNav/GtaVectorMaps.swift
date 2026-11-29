@@ -7,11 +7,15 @@ import FoundationNetworking
 /// screenshot or an iOS foreground capture requirement. Call on a worker queue.
 enum GtaVectorMaps {
     struct Result { let bytes: Data; let tiles: Int; let fromCache: Int }
-    enum MapError: Error, LocalizedError {
-        case cancelled, invalidDirectory, invalidRange, download(String)
+    enum MapError: Error, LocalizedError, MapCancellationFailure {
+        case cancelled, currentMapPriority, invalidDirectory, invalidRange, download(String)
+        var isMapCancelled: Bool {
+            switch self { case .cancelled, .currentMapPriority: return true; default: return false }
+        }
         var errorDescription: String? {
             switch self {
             case .cancelled: return "GTA 地图任务已取消"
+            case .currentMapPriority: return "优先更新圆屏当前地图，沿线准备稍后继续"
             case .invalidDirectory: return "GTA 矢量地图目录无效"
             case .invalidRange: return "GTA 矢量地图范围异常"
             case .download(let message): return "GTA 矢量地图下载失败：\(message)"
@@ -19,7 +23,16 @@ enum GtaVectorMaps {
         }
     }
 
-    private static let lease = NSLock(), statusLock = NSLock()
+    enum Priority { case currentMap, prefetch }
+    private static let lease = NSLock(), priorityLock = NSLock(), statusLock = NSLock()
+    private static var waitingCurrentMaps = 0
+    private static var currentMapWaiting: Bool {
+        priorityLock.lock(); defer { priorityLock.unlock() }
+        return waitingCurrentMaps > 0
+    }
+    private static func registerCurrentMap(_ change: Int) {
+        priorityLock.lock(); waitingCurrentMaps += change; priorityLock.unlock()
+    }
     private static let serviceGate = GtaServiceGate(persistenceURL: GtaServiceGate.defaultPersistenceURL)
     static var serviceRetryAt: Date? { serviceGate.retryAt }
     private static var status = "GTA 矢量路网等待准备"
@@ -34,9 +47,24 @@ enum GtaVectorMaps {
                       includeCoastAreas: Bool = false,
                       cacheDirectory: URL? = nil,
                       fetch: ((URL) throws -> Data)? = nil,
-                      forceRefresh: Bool = false, refreshAfter: Date? = nil) throws -> Result {
-        func check() throws { if shouldCancel() { throw MapError.cancelled } }
-        while !lease.try() { try check(); Thread.sleep(forTimeInterval: 0.1) }
+                      forceRefresh: Bool = false, refreshAfter: Date? = nil,
+                      priority: Priority = .currentMap) throws -> Result {
+        func interrupted() -> Bool {
+            shouldCancel() || (priority == .prefetch && currentMapWaiting)
+        }
+        func check() throws {
+            if shouldCancel() { throw MapError.cancelled }
+            if priority == .prefetch && currentMapWaiting { throw MapError.currentMapPriority }
+        }
+        var registered = priority == .currentMap
+        if registered { registerCurrentMap(1) }
+        defer { if registered { registerCurrentMap(-1) } }
+        while true {
+            try check()
+            if lease.try() { break }
+            Thread.sleep(forTimeInterval: 0.05)
+        }
+        if registered { registerCurrentMap(-1); registered = false }
         defer { lease.unlock() }
         try check()
         let manager = FileManager.default
@@ -50,7 +78,7 @@ enum GtaVectorMaps {
             // wait for network permission or record a local pause as an HTTP response.
             try beforeDownload?()
             try check()
-            let bytes = try serviceGate.fetch { try fetch?(url) ?? download(url, shouldCancel: shouldCancel) }
+            let bytes = try serviceGate.fetch { try fetch?(url) ?? download(url, shouldCancel: interrupted) }
             try check()
             guard bytes.count <= 4_000_000 else { throw MapServiceError.invalidData("GTA 瓦片大小异常") }
             return bytes

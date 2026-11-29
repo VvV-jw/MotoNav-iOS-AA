@@ -80,6 +80,17 @@ enum Storage: MapStorageFailure {
     case full, protected, io
     var isStorageBlocked: Bool { self != .io }
 }
+enum ProviderInterruption: MapCancellationFailure {
+    case cancelled, yielded, invalid
+    var isMapCancelled: Bool { self != .invalid }
+}
+for error in [ProviderInterruption.cancelled, .yielded] {
+    check(MapFailurePolicy.classify(error).category == .cancelled &&
+          MapFailurePolicy.classify(error).action == .cancel,
+          "Typed provider cancellation and priority yield do not install a failure backoff")
+}
+check(MapFailurePolicy.classify(ProviderInterruption.invalid).category == .unknown,
+      "Other cases from a cancellable provider remain real failures")
 for error in [Storage.full, Storage.protected] {
     check(MapFailurePolicy.classify(error).action == .pauseStorage, "Both packet/raw cache capacity failures use storage pause semantics")
 }

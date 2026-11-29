@@ -28,15 +28,15 @@ enum AppPalette {
     static let control = adaptive(0x34C759, 0x30D158)
     static let success = adaptive(0x248A3D, 0x30D158)
     static let warning = adaptive(0xA45B00, 0xFF9F0A)
-    static let error = adaptive(0x9C5053, 0xD1A1A4)
-    static let action = adaptive(0x3F5E83, 0xB4C4DC)
-    static let actionText = adaptive(0xFFFFFF, 0x151A22)
+    static let error = adaptive(0xD70015, 0xFF453A)
+    static let action = accent
+    static let actionText = Color.white
 
     static func configureSystemAppearance() {
         let navigation = UINavigationBarAppearance()
-        navigation.configureWithOpaqueBackground()
-        navigation.backgroundColor = UIColor(background)
-        navigation.shadowColor = UIColor(border)
+        navigation.configureWithDefaultBackground()
+        navigation.backgroundColor = UIColor(background).withAlphaComponent(0.9)
+        navigation.shadowColor = .clear
         navigation.titleTextAttributes = [.foregroundColor: UIColor(text)]
         navigation.largeTitleTextAttributes = [.foregroundColor: UIColor(text)]
         UINavigationBar.appearance().standardAppearance = navigation
@@ -50,6 +50,61 @@ enum AppPalette {
         UISegmentedControl.appearance().selectedSegmentTintColor = UIColor(raised)
         UISegmentedControl.appearance().setTitleTextAttributes([.foregroundColor: UIColor(secondary)], for: .normal)
         UISegmentedControl.appearance().setTitleTextAttributes([.foregroundColor: UIColor(text)], for: .selected)
+    }
+}
+
+struct AppPageHeader: View {
+    let title: String
+    let subtitle: String
+    let systemImage: String
+
+    var body: some View {
+        VStack(spacing: 10) {
+            Image(systemName: systemImage)
+                .font(.system(size: 32, weight: .medium))
+                .foregroundStyle(AppPalette.accent)
+                .frame(width: 64, height: 64)
+                .background(AppPalette.accent.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
+                .accessibilityHidden(true)
+            Text(title).font(.title2.bold()).multilineTextAlignment(.center)
+            if !subtitle.isEmpty {
+                Text(subtitle).font(.subheadline).foregroundStyle(AppPalette.secondary)
+                    .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 18)
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
+    }
+}
+
+struct AppSettingsLabel: View {
+    let title: String
+    let systemImage: String
+    var tint: Color = AppPalette.accent
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: systemImage).font(.system(size: 16, weight: .medium))
+                .foregroundStyle(.white).frame(width: 29, height: 29)
+                .background(tint, in: RoundedRectangle(cornerRadius: 6))
+                .accessibilityHidden(true)
+            Text(title).foregroundStyle(AppPalette.text)
+        }.frame(minHeight: 36)
+    }
+}
+
+struct AppMapToolStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 18, weight: .semibold))
+            .foregroundStyle(enabled ? AppPalette.accent : AppPalette.secondary)
+            .frame(width: 46, height: 46)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+            .opacity(configuration.isPressed ? 0.6 : 1)
+            .shadow(color: .black.opacity(0.1), radius: 5, y: 2)
     }
 }
 
@@ -81,8 +136,7 @@ struct AppSecondaryButtonStyle: ButtonStyle {
             .foregroundColor(enabled ? AppPalette.text : AppPalette.secondary)
             .padding(.horizontal, 14).padding(.vertical, 12)
             .frame(maxWidth: .infinity, minHeight: 44)
-            .background(RoundedRectangle(cornerRadius: 12).fill((enabled ? AppPalette.raised : AppPalette.surface).opacity(configuration.isPressed ? 0.7 : 1)))
-            .overlay(RoundedRectangle(cornerRadius: 12).stroke(AppPalette.border, lineWidth: 1))
+            .background(RoundedRectangle(cornerRadius: 8).fill((enabled ? AppPalette.raised : AppPalette.surface).opacity(configuration.isPressed ? 0.7 : 1)))
     }
 }
 

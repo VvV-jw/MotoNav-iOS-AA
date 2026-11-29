@@ -92,4 +92,28 @@ for second in 0..<3600 {
 }
 check(Array(sentTimes.prefix(6)) == [0, 2, 6, 14, 30, 60], "mode retry schedule bounded")
 check(zip(sentTimes.dropFirst(5), sentTimes.dropFirst(6)).allSatisfy { pair in pair.1 - pair.0 >= 30 }, "steady retry interval remains at least 30s")
+
+// A complete initial snapshot must not disable recovery for the rest of a ride.
+// A dropped track relay or a player handoff gets one small query per minute.
+var ongoing = MediaConnectionSync()
+ongoing.acknowledge(true)
+check(ongoing.snapshotCommand(now: 10, ready: true, metadataReady: true) == nil, "healthy snapshot starts maintenance clock")
+check(ongoing.snapshotCommand(now: 69.99, ready: true, metadataReady: true) == nil, "no unnecessary healthy query")
+check(ongoing.snapshotCommand(now: 70, ready: true, metadataReady: true) == "#AMS?", "complete snapshot still recovers later dropped updates")
+check(ongoing.snapshotCommand(now: 71, ready: true, metadataReady: true) == nil, "healthy refresh stays throttled after reply")
+check(ongoing.snapshotCommand(now: 130, ready: true, metadataReady: true) == "#AMS?", "periodic relay refresh remains bounded")
+check(ongoing.snapshotCommand(now: .infinity, ready: true, metadataReady: true) == nil, "invalid maintenance time rejected")
+check(ongoing.snapshotCommand(now: 200, ready: false, metadataReady: true) == nil, "no healthy snapshot while disconnected")
+ongoing.configure(false)
+ongoing.acknowledge(false)
+check(ongoing.snapshotCommand(now: 300, ready: true, metadataReady: true) == nil, "Apple Music mode does not query third-party AMS")
+ongoing.configure(true)
+ongoing.acknowledge(true)
+check(ongoing.snapshotCommand(now: 301, ready: true, metadataReady: false) == "#AMS?", "third-party mode resumes metadata recovery")
+
+var paused = AMSMetadata()
+check(paused.receive(text(6, 1, "READY")), "paused service ready")
+check(paused.receive(text(4, 1, "0,0.0,17")) && paused.playing == false, "paused remains a real playback state")
+check(paused.receive(text(0, 1, "")) && paused.title.isEmpty, "real empty metadata remains empty")
+check(paused.receive(text(5, 1, "汽水音乐")) && paused.player == "汽水音乐", "third-party player identity does not require Apple Music")
 print("AMS metadata: \(checks) checks passed")

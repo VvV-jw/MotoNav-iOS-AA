@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Visible before departure; reading this card never starts network requests or navigation.
+/// These sections share the parent Form. Opening them never starts navigation.
 struct DepartureReadinessView: View {
     @ObservedObject private var ble = BleLink.shared
     @ObservedObject private var location = LocationService.shared
@@ -10,73 +10,46 @@ struct DepartureReadinessView: View {
     @Environment(\.openURL) private var openURL
 
     var body: some View {
-        CardView {
-            Text("出发准备").foregroundColor(AppPalette.text).bold()
+        Section {
             TimelineView(.periodic(from: .now, by: 2)) { context in
                 let fix = location.readiness(at: context.date)
-                VStack(alignment: .leading, spacing: 10) {
-                    row("蓝牙", title: ble.isReady ? "圆屏已连接" : "等待连接圆屏",
-                        detail: ble.isReady ? "导航数据可以发送" : ble.status,
+                VStack(alignment: .leading, spacing: 14) {
+                    PreparationStatusRow(title: "圆屏连接", value: ble.isReady ? "已连接" : "等待连接",
+                        detail: ble.isReady ? "" : ble.status, symbol: "antenna.radiowaves.left.and.right",
                         color: ble.isReady ? AppPalette.success : AppPalette.warning)
-                    row("定位", title: fix.title, detail: fix.detail,
-                        color: fix.usable ? AppPalette.success : AppPalette.warning)
+                    Divider()
+                    PreparationStatusRow(title: "手机定位", value: fix.title, detail: fix.usable ? "" : fix.detail,
+                        symbol: "location", color: fix.usable ? AppPalette.success : AppPalette.warning)
                     if !location.locationError.isEmpty && !fix.usable {
-                        Text(location.locationError).font(.caption2).foregroundColor(AppPalette.warning)
+                        Text(location.locationError).font(.footnote).foregroundStyle(AppPalette.warning)
                     }
                     if location.authorization == .denied || location.authorization == .restricted {
-                        Button("打开定位设置") {
+                        Button {
                             if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
-                        }.font(.caption).foregroundColor(AppPalette.accent)
+                        } label: {
+                            Label("打开定位设置", systemImage: "gearshape")
+                        }
                     }
                     if settings.mapOn {
                         let needsFix = !fix.usable && map.readiness.coverage == .covered
-                        row("当前地图", title: needsFix && map.readiness.phase == .confirmed
-                            ? "覆盖上次位置，等待定位核对" : map.readiness.title,
-                            detail: needsFix ? "定位恢复后重新核对地图覆盖范围" : map.readiness.detail,
-                            color: needsFix ? AppPalette.warning : mapColor)
+                        Divider()
+                        PreparationStatusRow(title: "当前地图",
+                            value: needsFix && map.readiness.phase == .confirmed ? "等待定位核对" : map.readiness.title,
+                            detail: needsFix ? "定位恢复后核对地图范围" : map.readiness.detail,
+                            symbol: "map", color: needsFix ? AppPalette.warning : mapColor)
                     }
                 }
+                .padding(.vertical, 4)
             }
-            row("地图 Key", title: settings.keysMissing ? "尚未填写" : "已填写",
-                detail: settings.keysMissing ? "搜索和路线规划需要高德 iOS Key" : "服务授权以搜索和规划结果为准",
-                color: settings.keysMissing ? AppPalette.warning : ContentView.sub)
             if settings.keysMissing {
-                Button("填写地图 Key", action: configureKey).font(.caption).foregroundColor(AppPalette.accent)
-            }
-            if settings.mapOn {
-                if MapStylePolicy.usesBasemap(settings.theme) {
-                    if map.offlineProgress.hasPlan {
-                        RouteCoverageSummaryView(result: map.routeCoverage, fromCurrentPosition: map.routeCoverageFromPosition)
-                    }
-                    row("沿线地图", title: map.offlineProgress.title, detail: map.offlineProgress.detail,
-                        color: map.offlineProgress.isComplete ? AppPalette.success : ContentView.sub)
-                    if map.offlineProgress.total > 0 {
-                        Text(map.offlineProgress.rangeKm == 0 ? "准备范围：全程" : "准备范围：前方 \(map.offlineProgress.rangeKm) 公里（随行进更新）")
-                            .font(.caption2).foregroundColor(ContentView.sub)
-                        ProgressView(value: map.offlineProgress.fraction).tint(AppPalette.accent)
-                        Text("可用底图 \(map.offlineProgress.ready)/\(map.offlineProgress.total) · 细节完成 \(map.offlineProgress.detailedReady)/\(map.offlineProgress.total)")
-                            .font(.caption2).foregroundColor(ContentView.sub)
-                        Text("有效期内底图：\(map.offlineProgress.freshReady)/\(map.offlineProgress.total)")
-                            .font(.caption2).foregroundColor(map.offlineProgress.isFreshComplete ? ContentView.sub : AppPalette.warning)
-                        if map.offlineProgress.failedCount > 0 {
-                            Text("\(map.offlineProgress.failedCount) 块等待重试，其余路段继续准备")
-                                .font(.caption2).foregroundColor(AppPalette.warning)
-                        }
-                    }
-                    if !map.offlineProgress.isComplete {
-                        Text("保持 App 前台准备沿线地图；未完成的路段仍需在线更新。")
-                            .font(.caption2).foregroundColor(ContentView.sub)
-                    }
-                    TimelineView(.periodic(from: .now, by: 1)) { context in
-                        if let hint = map.offlineProgress.waitHint(at: context.date) {
-                            Text(hint).font(.caption2).foregroundColor(AppPalette.accent)
-                        }
-                    }
+                Button(action: configureKey) {
+                    Label("填写地图 Key", systemImage: "key")
                 }
-            } else {
-                Text("小地图已关闭，仍可使用导航指示。")
-                    .font(.caption).foregroundColor(ContentView.sub)
             }
+        } header: {
+            Text("出发准备")
+        } footer: {
+            if !settings.mapOn { Text("小地图已关闭。") }
         }
     }
 
@@ -85,99 +58,229 @@ struct DepartureReadinessView: View {
         case .good: return AppPalette.success
         case .attention: return AppPalette.warning
         case .progress: return AppPalette.accent
-        case .neutral: return ContentView.sub
+        case .neutral: return AppPalette.secondary
         }
     }
+}
 
-    private func row(_ label: String, title: String, detail: String, color: Color) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(label).foregroundColor(ContentView.sub)
-                Spacer(minLength: 8)
-                Text(title).foregroundColor(color).multilineTextAlignment(.trailing)
-            }.font(.caption)
-            if !detail.isEmpty { Text(detail).font(.caption2).foregroundColor(ContentView.sub) }
+private struct PreparationStatusRow: View {
+    let title: String
+    let value: String
+    let detail: String
+    let symbol: String
+    let color: Color
+
+    var body: some View {
+        Label {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).font(.subheadline).foregroundStyle(AppPalette.text)
+                Text(value).font(.subheadline).foregroundStyle(color)
+                if !detail.isEmpty {
+                    Text(detail).font(.footnote).foregroundStyle(AppPalette.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        } icon: {
+            Image(systemName: symbol).foregroundStyle(color)
         }
+        .accessibilityElement(children: .combine)
     }
 }
 
 struct MapCacheManagementView: View {
     @ObservedObject private var map = MapFeeder.shared
+
     var body: some View {
-        CardView {
-            Text("离线地图维护").foregroundColor(AppPalette.text).bold()
-            Text(map.cacheInfo).font(.caption).foregroundColor(ContentView.sub)
-            PreparationSaveStatusView(state: map.preparationSaveState)
+        Group {
             if let saved = map.recoverablePreparation {
-                Text("有上次未完成的地图准备任务（\(saved.rangeKm == 0 ? "全程" : "起点前方 \(saved.rangeKm) 公里")）")
-                    .font(.caption).foregroundColor(AppPalette.accent)
-                Text("\(saved.styleName) · 建筑设置\(saved.buildingPreference ? "开启" : "关闭")")
-                    .font(.caption2).foregroundColor(ContentView.sub)
-                Text("继续后从路线起点重新检查已有缓存；不会恢复旧定位或自动开始导航。")
-                    .font(.caption2).foregroundColor(ContentView.sub)
-                HStack {
-                    Button("继续上次准备") { map.continueSavedPreparation() }.foregroundColor(AppPalette.accent)
-                        .accessibilityIdentifier("preparation-continue")
-                    Spacer()
-                    Button("放弃上次任务") { map.discardSavedPreparation() }.foregroundColor(ContentView.sub)
-                        .accessibilityIdentifier("preparation-discard")
-                }.font(.caption)
+                Section {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Label(saved.styleName, systemImage: "arrow.counterclockwise")
+                            .font(.headline)
+                        Text(saved.rangeKm == 0 ? "上次准备范围：全程" : "上次准备范围：前方 \(saved.rangeKm) 公里")
+                            .font(.footnote).foregroundStyle(AppPalette.secondary)
+                    }
+                    Button {
+                        map.continueSavedPreparation()
+                    } label: {
+                        Label("继续上次准备", systemImage: "play")
+                    }
+                    .accessibilityIdentifier("preparation-continue")
+                    Button(role: .destructive) {
+                        map.discardSavedPreparation()
+                    } label: {
+                        Label("放弃上次任务", systemImage: "trash")
+                    }
+                    .accessibilityIdentifier("preparation-discard")
+                } header: {
+                    Text("未完成的任务")
+                } footer: {
+                    Text("继续准备地图，不会开始导航。")
+                }
             }
-            Picker("提前准备范围", selection: Binding(get: { map.preparationRangeKm }, set: { map.setPreparationRangeKm($0) })) {
+            MapPreparationProgressSection()
+                .onAppear { map.refreshCacheInfo() }
+            MapPreparationPolicySection()
+            MapCacheActionsSection()
+            MapCacheDetailsSection()
+        }
+    }
+}
+
+private struct MapPreparationProgressSection: View {
+    @ObservedObject private var map = MapFeeder.shared
+    @ObservedObject private var settings = Settings.shared
+
+    var body: some View {
+        Section {
+            PreparationSaveStatusView(state: map.preparationSaveState)
+            if settings.mapOn && MapStylePolicy.usesBasemap(settings.theme) {
+                PreparationStatusRow(title: "沿线地图", value: map.offlineProgress.title,
+                    detail: map.offlineProgress.detail, symbol: "arrow.down.circle",
+                    color: map.offlineProgress.isComplete ? AppPalette.success : AppPalette.accent)
+                if map.offlineProgress.total > 0 {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ProgressView(value: map.offlineProgress.fraction).tint(AppPalette.accent)
+                        Text("\(map.offlineProgress.ready) / \(map.offlineProgress.total) 块地图可用")
+                            .font(.footnote).foregroundStyle(AppPalette.secondary)
+                        if map.offlineProgress.failedCount > 0 {
+                            Text("\(map.offlineProgress.failedCount) 块待重试")
+                                .font(.footnote).foregroundStyle(AppPalette.warning)
+                        }
+                    }
+                }
+                if map.offlineProgress.hasPlan {
+                    RouteCoverageSummaryView(result: map.routeCoverage, fromCurrentPosition: map.routeCoverageFromPosition)
+                }
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    if let hint = map.offlineProgress.waitHint(at: context.date) {
+                        Text(hint).font(.footnote).foregroundStyle(AppPalette.accent)
+                    }
+                }
+            }
+        } header: {
+            Text("准备进度")
+        }
+    }
+}
+
+private struct MapPreparationPolicySection: View {
+    @ObservedObject private var map = MapFeeder.shared
+
+    var body: some View {
+        Section {
+            Picker(selection: Binding(get: { map.preparationRangeKm }, set: { map.setPreparationRangeKm($0) })) {
                 Text("全程").tag(0)
                 Text("前方 5 公里").tag(5)
                 Text("前方 20 公里").tag(20)
                 Text("前方 50 公里").tag(50)
-            }.pickerStyle(.menu).foregroundColor(AppPalette.accent).accessibilityIdentifier("preparation-range")
+            } label: {
+                Label("提前准备范围", systemImage: "map")
+            }
+            .accessibilityIdentifier("preparation-range")
+            Toggle(isOn: Binding(get: { map.prefetchWiFiOnly }, set: { map.setPrefetchWiFiOnly($0) })) {
+                Label("仅 Wi-Fi 下载", systemImage: "wifi")
+            }
+            .tint(AppPalette.control)
+            Toggle(isOn: Binding(get: { map.prefetchChargingOnly }, set: { map.setPrefetchChargingOnly($0) })) {
+                Label("仅充电时下载", systemImage: "bolt")
+            }
+            .tint(AppPalette.control)
             if map.offlineProgress.hasPlan, map.offlineProgress.rangeKm != map.preparationRangeKm {
-                Text("当前恢复任务：\(map.offlineProgress.rangeKm == 0 ? "全程" : "起点前方 \(map.offlineProgress.rangeKm) 公里")；上方选择可更改当前任务及下次默认范围。")
-                    .font(.caption2).foregroundColor(AppPalette.accent)
+                Text(map.offlineProgress.rangeKm == 0 ? "当前任务范围：全程" : "当前任务范围：前方 \(map.offlineProgress.rangeKm) 公里")
+                    .font(.footnote).foregroundStyle(AppPalette.accent)
             }
-            Text("有限范围随行进自动向前延伸，并保留约 1.2 公里后方地图；离线长途可选择全程。地图精度保持不变。")
-                .font(.caption2).foregroundColor(ContentView.sub)
-            Toggle("仅不计费 Wi-Fi 预下载沿线地图", isOn: Binding(get: { map.prefetchWiFiOnly }, set: { map.setPrefetchWiFiOnly($0) }))
-                .font(.caption).foregroundColor(AppPalette.text).tint(AppPalette.control)
-            Toggle("仅充电时预下载沿线地图", isOn: Binding(get: { map.prefetchChargingOnly }, set: { map.setPrefetchChargingOnly($0) }))
-                .font(.caption).foregroundColor(AppPalette.text).tint(AppPalette.control)
-            Text("默认不限制。仅影响沿线预下载；当前屏地图、导航指示和蓝牙照常工作，已有缓存仍可使用。")
-                .font(.caption2).foregroundColor(ContentView.sub)
-            TimelineView(.periodic(from: .now, by: 1)) { context in
-                if let hint = map.offlineProgress.waitHint(at: context.date) {
-                    Text(hint).font(.caption2).foregroundColor(AppPalette.accent)
-                }
+        } header: {
+            Text("下载偏好")
+        } footer: {
+            Text("仅限制提前下载，当前屏地图照常更新。有限范围会随行程向前补充。")
+        }
+    }
+}
+
+private struct MapCacheActionsSection: View {
+    @ObservedObject private var map = MapFeeder.shared
+
+    var body: some View {
+        Section {
+            Button {
+                map.updatePreparedRoute()
+            } label: {
+                Label("更新沿线地图", systemImage: "arrow.triangle.2.circlepath")
             }
-            Text("总预算固定分为成品包 512 MB 和 GTA 原始瓦片 256 MB；清理保留当前范围成品包及正在使用的瓦片。")
-                .font(.caption2).foregroundColor(ContentView.sub)
-            Text("沿线地图默认 7 天更新检查；更新失败保留旧图。")
-                .font(.caption2).foregroundColor(ContentView.sub)
-            if let date = map.offlineProgress.oldestGeneratedAt {
-                if date.timeIntervalSince1970 > 0 {
-                    Text("沿线缓存最早生成：\(date.formatted(date: .abbreviated, time: .shortened))")
-                        .font(.caption2).foregroundColor(ContentView.sub)
-                } else { Text("包含较早版本缓存，正在检查更新").font(.caption2).foregroundColor(AppPalette.warning) }
+            .disabled(!map.offlineProgress.hasPlan || map.cacheBusy)
+            Button {
+                map.retryFailedMapSections()
+            } label: {
+                Label("重试失败路段（\(map.offlineProgress.failedCount)）", systemImage: "arrow.clockwise")
             }
-            Button("更新沿线地图") { map.updatePreparedRoute() }
-                .foregroundColor(AppPalette.accent).disabled(!map.offlineProgress.hasPlan || map.cacheBusy)
-            Button("重试失败路段（\(map.offlineProgress.failedCount)）") { map.retryFailedMapSections() }
-                .foregroundColor(AppPalette.accent)
-                .disabled(map.offlineProgress.failedCount == 0 || map.cacheBusy || map.memoryPaused || map.configurationPaused ||
-                    [.storageBlocked, .memoryBlocked, .configurationBlocked, .rateLimited].contains(map.offlineProgress.phase))
-            Button(map.cacheBusy ? "正在处理缓存…" : "清理准备范围外缓存") { map.clearUnusedMaps() }
-                .foregroundColor(AppPalette.accent).disabled(map.cacheBusy)
-            Button("刷新缓存统计") { map.refreshCacheInfo() }
-                .font(.caption).foregroundColor(ContentView.sub).disabled(map.cacheBusy)
+            .disabled(map.offlineProgress.failedCount == 0 || map.cacheBusy || map.memoryPaused || map.configurationPaused ||
+                [.storageBlocked, .memoryBlocked, .configurationBlocked, .rateLimited].contains(map.offlineProgress.phase))
+            Button {
+                map.clearUnusedMaps()
+            } label: {
+                Label(map.cacheBusy ? "正在处理缓存…" : "清理准备范围外缓存", systemImage: "trash")
+            }
+            .disabled(map.cacheBusy)
             if map.offlineProgress.phase == .storageBlocked {
                 Button("已清理空间，继续准备") { map.resumeMapPreparation() }
-                    .foregroundColor(AppPalette.text)
             }
             if map.memoryPaused || map.offlineProgress.phase == .memoryBlocked {
-                Button("释放内存后，继续准备") { map.resumeMapPreparation() }.foregroundColor(AppPalette.text)
+                Button("释放内存后，继续准备") { map.resumeMapPreparation() }
             }
             if map.configurationPaused || map.offlineProgress.phase == .configurationBlocked {
-                Button("修正配置后，继续准备") { map.resumeMapPreparation() }.foregroundColor(AppPalette.text)
+                Button("修正配置后，继续准备") { map.resumeMapPreparation() }
             }
-            if !map.cacheMessage.isEmpty { Text(map.cacheMessage).font(.caption).foregroundColor(ContentView.sub) }
-        }.onAppear { map.refreshCacheInfo() }
+            if !map.cacheMessage.isEmpty {
+                Text(map.cacheMessage).font(.footnote).foregroundStyle(AppPalette.secondary)
+            }
+        } header: {
+            Text("地图维护")
+        }
+    }
+}
+
+private struct MapCacheDetailsSection: View {
+    @ObservedObject private var map = MapFeeder.shared
+
+    var body: some View {
+        Section {
+            DisclosureGroup {
+                Text(map.cacheInfo).font(.footnote).foregroundStyle(AppPalette.secondary)
+                if map.offlineProgress.total > 0 {
+                    Text(map.offlineProgress.rangeKm == 0 ? "准备范围：全程" : "准备范围：前方 \(map.offlineProgress.rangeKm) 公里")
+                        .font(.footnote).foregroundStyle(AppPalette.secondary)
+                    Text("细节完成 \(map.offlineProgress.detailedReady)/\(map.offlineProgress.total)")
+                        .font(.footnote).foregroundStyle(AppPalette.secondary)
+                    Text("有效期内底图 \(map.offlineProgress.freshReady)/\(map.offlineProgress.total)")
+                        .font(.footnote)
+                        .foregroundStyle(map.offlineProgress.isFreshComplete ? AppPalette.secondary : AppPalette.warning)
+                }
+                if let saved = map.recoverablePreparation {
+                    Text(saved.buildingPreference ? "上次任务：显示建筑" : "上次任务：隐藏建筑")
+                        .font(.footnote).foregroundStyle(AppPalette.secondary)
+                }
+                if let date = map.offlineProgress.oldestGeneratedAt {
+                    if date.timeIntervalSince1970 > 0 {
+                        Text("最早缓存：\(date.formatted(date: .abbreviated, time: .shortened))")
+                            .font(.footnote).foregroundStyle(AppPalette.secondary)
+                    } else {
+                        Text("包含较早版本缓存，正在检查更新")
+                            .font(.footnote).foregroundStyle(AppPalette.warning)
+                    }
+                }
+                Text("底图包上限 512 MB，原始瓦片上限 256 MB。每 7 天检查更新；失败时保留旧图。")
+                    .font(.footnote).foregroundStyle(AppPalette.secondary)
+                Button {
+                    map.refreshCacheInfo()
+                } label: {
+                    Label("刷新缓存统计", systemImage: "arrow.clockwise")
+                }
+                .disabled(map.cacheBusy)
+            } label: {
+                Label("缓存详情", systemImage: "internaldrive")
+            }
+        }
     }
 }
 
@@ -190,33 +293,61 @@ struct PerformanceRecordingView: View {
     @State private var error = ""
 
     var body: some View {
-        CardView {
-            Text("性能记录").foregroundColor(AppPalette.text).bold()
-            Toggle("记录本次运行", isOn: $recording)
-                .foregroundColor(AppPalette.text).tint(AppPalette.control)
+        Group {
+            Section {
+                Toggle(isOn: $recording) {
+                    Label("记录本次运行", systemImage: "waveform.path.ecg")
+                }
+                .tint(AppPalette.control)
                 .onChange(of: recording) { enabled in
                     MapPipelineTrace.setEnabled(enabled)
                     exportURL = nil; error = ""
                 }
-            Text("开启后复现一次卡顿或地图空白，再导出记录。只保留最近的运行片段，不保存 Key、地图图片和位置坐标。")
-                .font(.caption).foregroundColor(ContentView.sub)
-            TimelineView(.periodic(from: .now, by: 2)) { context in
-                if ble.isReady && context.date.timeIntervalSince(ble.statAt) < 10 && !ble.screenFps.isEmpty {
-                    Text("圆屏最近回报：\(ble.screenFps) 帧/秒").font(.caption).foregroundColor(AppPalette.accent)
-                } else {
-                    Text("等待圆屏回报实测帧率").font(.caption).foregroundColor(ContentView.sub)
+                TimelineView(.periodic(from: .now, by: 2)) { context in
+                    if ble.isReady && context.date.timeIntervalSince(ble.statAt) < 10 && !ble.screenFps.isEmpty {
+                        HStack {
+                            Label("圆屏帧率", systemImage: "speedometer")
+                            Spacer()
+                            Text("\(ble.screenFps) 帧/秒").monospacedDigit().foregroundStyle(AppPalette.accent)
+                        }
+                    } else {
+                        Label("等待圆屏回报实测帧率", systemImage: "speedometer")
+                            .foregroundStyle(AppPalette.secondary)
+                    }
                 }
-                PipelineSummaryView(summary: PipelineDiagnostics.shared.summary())
+            } header: {
+                Text("性能记录")
+            } footer: {
+                Text("只保留最近的运行片段，不保存 Key、地图图片和位置坐标。")
             }
-            Button(exporting ? "正在整理记录…" : "导出性能记录", action: export)
-                .foregroundColor(AppPalette.accent).disabled(exporting)
-            if let url = exportURL {
-                Button { sharing = true } label: { Label("分享诊断文件", systemImage: "square.and.arrow.up") }
-                    .font(.subheadline).foregroundColor(AppPalette.text)
+            Section {
+                Button(action: export) {
+                    Label(exporting ? "正在整理记录…" : "导出性能记录", systemImage: "square.and.arrow.up")
+                }
+                .disabled(exporting)
+                if exportURL != nil {
+                    Button { sharing = true } label: {
+                        Label("分享诊断文件", systemImage: "square.and.arrow.up")
+                    }
+                }
+                if !error.isEmpty {
+                    Label(error, systemImage: "exclamationmark.circle")
+                        .font(.footnote).foregroundStyle(AppPalette.warning)
+                }
+            } header: {
+                Text("导出与分享")
             }
-            if !error.isEmpty { Text(error).font(.caption).foregroundColor(AppPalette.warning) }
+            .sheet(isPresented: $sharing) { if let url = exportURL { ExportSheet(url: url) } }
+            Section {
+                DisclosureGroup {
+                    TimelineView(.periodic(from: .now, by: 2)) { _ in
+                        PipelineSummaryView(summary: PipelineDiagnostics.shared.summary())
+                    }
+                } label: {
+                    Label("绘制与传输详情", systemImage: "chart.bar.xaxis")
+                }
+            }
         }
-        .sheet(isPresented: $sharing) { if let url = exportURL { ExportSheet(url: url) } }
     }
 
     private func export() {
@@ -238,25 +369,34 @@ struct PerformanceRecordingView: View {
 struct PreparationSaveStatusView: View {
     let state: PreparationRecoveryStore.SaveState
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(state.title).font(.caption).foregroundColor(state.isFailure ? AppPalette.warning : AppPalette.accent)
-            Text(state.detail).font(.caption2).foregroundColor(ContentView.sub)
-        }.padding(.vertical, 4)
+        Label {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(state.title).font(.subheadline)
+                    .foregroundStyle(state.isFailure ? AppPalette.warning : AppPalette.text)
+                Text(state.detail).font(.footnote).foregroundStyle(AppPalette.secondary)
+            }
+        } icon: {
+            Image(systemName: state.isFailure ? "exclamationmark.circle" : "tray.and.arrow.down")
+                .foregroundStyle(state.isFailure ? AppPalette.warning : AppPalette.accent)
+        }
     }
 }
 
 struct PipelineSummaryView: View {
     let summary: PipelineSummary
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(summary.title).font(.caption).foregroundColor(summary.assessment == "unknown" ? ContentView.sub : AppPalette.accent)
+        VStack(alignment: .leading, spacing: 14) {
+            Text(summary.title).font(.subheadline.weight(.semibold))
+                .foregroundStyle(summary.assessment == "unknown" ? AppPalette.secondary : AppPalette.text)
             ForEach(summary.stages, id: \.stage) { stage in
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(stage.label).font(.caption).foregroundColor(AppPalette.text)
-                    Text(stage.detail).font(.caption2).foregroundColor(ContentView.sub)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(stage.label).font(.subheadline).foregroundStyle(AppPalette.text)
+                    Text(stage.detail).font(.footnote).foregroundStyle(AppPalette.secondary)
                 }
             }
-            Text(summary.detail).font(.caption2).foregroundColor(summary.droppedSamples > 0 ? AppPalette.warning : ContentView.sub)
-        }.padding(.vertical, 5)
+            Text(summary.detail).font(.footnote)
+                .foregroundStyle(summary.droppedSamples > 0 ? AppPalette.warning : AppPalette.secondary)
+        }
+        .padding(.vertical, 5)
     }
 }

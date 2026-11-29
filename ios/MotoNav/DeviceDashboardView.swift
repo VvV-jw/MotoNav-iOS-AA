@@ -8,10 +8,19 @@ struct DeviceDashboardView: View {
         Form {
             Section {
                 DeviceIdentityRow(state: ble.device)
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+            }
+            Section {
                 NavigationLink {
                     DeviceConnectionDetailsView(ble: ble)
                 } label: {
-                    Label(ble.isReady ? "连接详情" : "连接圆屏", systemImage: "antenna.radiowaves.left.and.right")
+                    HStack {
+                        AppSettingsLabel(title: ble.isReady ? "连接详情" : "连接圆屏",
+                            systemImage: "antenna.radiowaves.left.and.right", tint: AppPalette.accent)
+                        Spacer(minLength: 8)
+                        Text(ble.device.connection.title).font(.subheadline).foregroundStyle(AppPalette.secondary)
+                    }
                 }
                 .accessibilityIdentifier("device.connection.open")
             }
@@ -27,13 +36,13 @@ struct DeviceDashboardView: View {
                 NavigationLink {
                     DeviceDisplayAdjustmentView(settings: settings)
                 } label: {
-                    Label("方向与亮度", systemImage: "sun.max")
+                    AppSettingsLabel(title: "方向与亮度", systemImage: "sun.max.fill", tint: .orange)
                 }
                 .accessibilityIdentifier("device.adjustments.open")
                 NavigationLink {
                     DeviceNavigationElementsView(ble: ble, settings: settings)
                 } label: {
-                    Label("导航元素", systemImage: "map")
+                    AppSettingsLabel(title: "导航元素", systemImage: "map.fill", tint: AppPalette.success)
                 }
                 .accessibilityIdentifier("device.elements.open")
             }
@@ -42,21 +51,19 @@ struct DeviceDashboardView: View {
                 NavigationLink {
                     DeviceMediaSettingsView(ble: ble, settings: settings)
                 } label: {
-                    Label("音乐与按键", systemImage: "music.note")
+                    AppSettingsLabel(title: "音乐与按键", systemImage: "music.note", tint: .pink)
                 }
                 .accessibilityIdentifier("device.music.open")
                 NavigationLink {
-                    ScrollView {
-                        NotificationSettingsView(connected: ble.isReady, state: ble.notificationLink,
-                            test: ble.testNotification, refresh: ble.retryNotificationCapability)
-                            .padding(16)
-                    }
-                    .navigationTitle("iPhone 通知")
-                    .navigationBarTitleDisplayMode(.inline)
-                    .appScreen()
+                    NotificationSettingsView(connected: ble.isReady, state: ble.notificationLink,
+                        test: ble.testNotification, refresh: ble.retryNotificationCapability)
                 } label: {
-                    LabeledContentRow(symbol: "bell", title: "iPhone 通知",
-                        value: ble.isReady && ble.notificationLink.ready ? "已连接" : "检查连接")
+                    HStack {
+                        AppSettingsLabel(title: "iPhone 通知", systemImage: "bell.badge.fill", tint: .red)
+                        Spacer(minLength: 8)
+                        Text(ble.isReady && ble.notificationLink.ready ? "已连接" : "检查连接")
+                            .font(.subheadline).foregroundStyle(AppPalette.secondary)
+                    }
                 }
                 .accessibilityIdentifier("device.notifications.open")
             }
@@ -72,12 +79,13 @@ struct DeviceDashboardView: View {
                 NavigationLink {
                     DeviceRefreshSettingsView(ble: ble)
                 } label: {
-                    Label("屏幕刷新", systemImage: "speedometer")
+                    AppSettingsLabel(title: "屏幕刷新", systemImage: "speedometer", tint: .indigo)
                 }
                 .accessibilityIdentifier("device.refresh.open")
             }
         }
         .navigationTitle("圆屏")
+        .tint(AppPalette.accent)
         .appListSurface()
         .accessibilityIdentifier("device.workspace")
     }
@@ -87,28 +95,29 @@ private struct DeviceIdentityRow: View {
     let state: RoundDeviceState
 
     var body: some View {
-        HStack(alignment: .center, spacing: 12) {
-            Image(systemName: "circle.circle")
-                .font(.title2).foregroundStyle(AppPalette.accent)
-                .frame(width: 36, height: 44).accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(state.name).font(.headline).lineLimit(2)
+        HStack(alignment: .center, spacing: 18) {
+            DeviceProductImage()
+                .frame(width: 88, height: 96)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 8) {
+                Text(state.name).font(.title3.bold()).lineLimit(2)
                     .accessibilityIdentifier("device.name")
                 DeviceConnectionLabel(connection: state.connection)
+                HStack(spacing: 5) {
+                    Image(systemName: state.charging ? "battery.100.bolt" : "battery.100")
+                        .foregroundStyle(state.batteryPercent.map { $0 <= 20 ? AppPalette.warning : AppPalette.success } ?? AppPalette.secondary)
+                        .accessibilityHidden(true)
+                    Text(state.batteryText).monospacedDigit()
+                }
+                .font(.subheadline).foregroundStyle(AppPalette.secondary)
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("圆屏电量")
+                .accessibilityValue(state.batteryText)
+                .accessibilityIdentifier("device.battery")
             }
             Spacer(minLength: 8)
-            HStack(spacing: 4) {
-                Image(systemName: state.charging ? "battery.100.bolt" : "battery.100")
-                    .accessibilityHidden(true)
-                Text(state.batteryText).monospacedDigit()
-            }
-            .font(.subheadline).foregroundStyle(AppPalette.secondary)
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel("圆屏电量")
-            .accessibilityValue(state.batteryText)
-            .accessibilityIdentifier("device.battery")
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 8)
     }
 }
 
@@ -117,13 +126,15 @@ private struct DeviceDisplayAdjustmentView: View {
 
     var body: some View {
         Form {
+            AppPageHeader(title: "方向与亮度", subtitle: "", systemImage: "display")
             Section("方向") {
-                RotationDial(degrees: $settings.rotationDeg)
-                    .frame(maxWidth: .infinity)
+                DeviceOrientationControl(degrees: $settings.rotationDeg)
                     .accessibilityIdentifier("display.rotation")
             }
             Section("亮度") {
-                Toggle("随昼夜自动调整", isOn: $settings.brightAuto)
+                Toggle(isOn: $settings.brightAuto) {
+                    Label("随昼夜自动调整", systemImage: "sun.max.circle.fill")
+                }
                     .accessibilityIdentifier("display.brightness.auto")
                 if settings.brightAuto {
                     DeviceBrightnessSlider(title: "白天", value: $settings.brightDay)
@@ -150,11 +161,64 @@ private struct DeviceBrightnessSlider: View {
             HStack {
                 Text(title)
                 Spacer()
-                Text("\(Int(value))").monospacedDigit().foregroundStyle(AppPalette.secondary)
+                Text("\(Int((value / 255 * 100).rounded()))%")
+                    .monospacedDigit().foregroundStyle(AppPalette.secondary)
             }
-            Slider(value: $value, in: 5...255, step: 5)
+            Slider(value: $value, in: 5...255, step: 5) {
+                Text(title + "亮度")
+            } minimumValueLabel: {
+                Image(systemName: "sun.min.fill").font(.caption).foregroundStyle(AppPalette.secondary)
+            } maximumValueLabel: {
+                Image(systemName: "sun.max.fill").font(.subheadline).foregroundStyle(AppPalette.secondary)
+            }
                 .tint(AppPalette.accent).accessibilityLabel(title + "亮度")
         }
+        .padding(.vertical, 6)
+    }
+}
+
+private struct DeviceOrientationControl: View {
+    @Binding var degrees: Int
+    private let angles = [0, 90, 180, 270]
+
+    var body: some View {
+        VStack(spacing: 16) {
+            Image(systemName: "location.north.fill")
+                .font(.system(size: 45, weight: .medium))
+                .foregroundStyle(AppPalette.accent)
+                .rotationEffect(.degrees(Double(degrees)))
+                .frame(width: 102, height: 102)
+                .background(AppPalette.raised, in: Circle())
+                .overlay(Circle().stroke(AppPalette.border.opacity(0.5), lineWidth: 1))
+                .accessibilityHidden(true)
+            HStack {
+                Text("画面角度").font(.subheadline)
+                Spacer()
+                Text("\(degrees)°").font(.headline).monospacedDigit()
+                    .foregroundStyle(AppPalette.accent)
+            }
+            Slider(value: Binding(get: { Double(degrees) }, set: { degrees = Int($0.rounded()) }),
+                in: 0...359, step: 1)
+                .accessibilityLabel("圆屏方向")
+                .accessibilityValue("\(degrees) 度")
+            HStack(spacing: 12) {
+                ForEach(angles, id: \.self) { angle in
+                    Button { degrees = angle } label: {
+                        Image(systemName: "arrow.up")
+                            .rotationEffect(.degrees(Double(angle)))
+                            .font(.system(size: 16, weight: .semibold))
+                            .frame(maxWidth: .infinity, minHeight: 38)
+                            .foregroundStyle(degrees == angle ? Color.white : AppPalette.accent)
+                            .background(degrees == angle ? AppPalette.accent : AppPalette.raised,
+                                in: RoundedRectangle(cornerRadius: 8))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("转到 \(angle) 度")
+                    .help("转到 \(angle) 度")
+                }
+            }
+        }
+        .padding(.vertical, 12)
     }
 }
 
@@ -165,26 +229,27 @@ private struct DeviceNavigationElementsView: View {
 
     var body: some View {
         Form {
+            AppPageHeader(title: "导航元素", subtitle: "", systemImage: "map.fill")
             Section("导航提示") {
-                Toggle("路程进度环", isOn: $settings.progressRing)
+                Toggle(isOn: $settings.progressRing) { Label("路程进度环", systemImage: "circle.dashed") }
                 Picker("转向预判", selection: $settings.leadMs) {
                     Text("关闭").tag(0)
                     Text("0.3 秒").tag(300)
                     Text("0.6 秒").tag(600)
                 }
-                Toggle("弯道急缓上色", isOn: $settings.curve)
+                Toggle(isOn: $settings.curve) { Label("弯道急缓上色", systemImage: "arrow.triangle.turn.up.right.diamond") }
             }
             Section("地图") {
-                Toggle("显示地图", isOn: $settings.mapOn)
+                Toggle(isOn: $settings.mapOn) { Label("显示地图", systemImage: "map") }
                 if settings.mapOn {
                     Picker("已走路线", selection: $settings.trail) {
                         Text("变灰").tag(1)
                         Text("擦除").tag(2)
                     }
-                    Toggle("精简信息", isOn: $settings.clean)
+                    Toggle(isOn: $settings.clean) { Label("精简信息", systemImage: "line.3.horizontal.decrease.circle") }
                     if settings.clean {
                         Text("已隐藏红绿灯、电子眼、安全提示、测速牌和行程信息。")
-                            .font(.caption).foregroundStyle(AppPalette.secondary)
+                            .font(.footnote).foregroundStyle(AppPalette.secondary)
                     }
                     if settings.mapSource == MapFeeder.SRC_AMAP &&
                         MapStylePolicy.usesBuildings(settings.theme, enabled: true) {
@@ -200,7 +265,8 @@ private struct DeviceNavigationElementsView: View {
             }
             if !map.offlineStatus.isEmpty {
                 Section("离线状态") {
-                    Text(map.offlineStatus).font(.subheadline).foregroundStyle(AppPalette.secondary)
+                    Label(map.offlineStatus, systemImage: "arrow.down.circle")
+                        .font(.subheadline).foregroundStyle(AppPalette.secondary)
                 }
             }
         }
@@ -215,14 +281,27 @@ private struct DeviceMediaSettingsView: View {
 
     var body: some View {
         Form {
+            AppPageHeader(title: "音乐与按键", subtitle: "", systemImage: "music.note")
+            if settings.musicHID {
+                Section {
+                    DeviceSongMetadataRow(summary: ble.mediaSongInfo,
+                        connected: ble.mediaHIDReady || ble.mediaAMSControls > 0)
+                    Button { MusicBridge.shared.recoverMetadata() } label: {
+                        Label("重新读取歌曲", systemImage: "arrow.clockwise")
+                    }
+                    .disabled(!ble.isReady)
+                    .accessibilityIdentifier("media.metadata.refresh")
+                }
+            }
             Section("播放控制") {
-                Toggle("蓝牙音乐控制", isOn: $settings.musicHID)
-                Toggle("互换两个实体按键", isOn: $settings.swapMediaButtons)
+                Toggle(isOn: $settings.musicHID) { Label("蓝牙音乐控制", systemImage: "waveform") }
+                Toggle(isOn: $settings.swapMediaButtons) { Label("互换两个实体按键", systemImage: "arrow.left.arrow.right") }
                     .disabled(!ble.mediaButtonsSupported)
                     .accessibilityIdentifier("media.buttons.swap")
                 if ble.mediaButtonsSupported {
-                    Text(ble.mediaButtonsSwapped == settings.swapMediaButtons ?
-                        "按键已同步" : "等待圆屏确认按键设置")
+                    Label(ble.mediaButtonsSwapped == settings.swapMediaButtons ?
+                        "按键已同步" : "等待圆屏确认按键设置",
+                        systemImage: ble.mediaButtonsSwapped == settings.swapMediaButtons ? "checkmark.circle" : "clock")
                         .font(.caption).foregroundStyle(AppPalette.secondary)
                 }
                 if settings.musicHID {
@@ -232,11 +311,8 @@ private struct DeviceMediaSettingsView: View {
                 }
             }
             if settings.musicHID {
-                Section("歌曲信息") {
-                    if !ble.mediaSongInfo.isEmpty {
-                        Text(ble.mediaSongInfo).font(.subheadline)
-                    }
-                    Toggle("逐句歌词", isOn: $settings.musicLyrics)
+                Section("歌词") {
+                    Toggle(isOn: $settings.musicLyrics) { Label("逐句歌词", systemImage: "text.bubble") }
                     if settings.musicLyrics {
                         Text(ble.mediaLyricsSupported ? ble.mediaLyricsStatus : "圆屏固件需要更新")
                             .font(.caption).foregroundStyle(AppPalette.secondary)
@@ -258,19 +334,46 @@ private struct DeviceMediaSettingsView: View {
     }
 }
 
+private struct DeviceSongMetadataRow: View {
+    let summary: String
+    let connected: Bool
+
+    var body: some View {
+        HStack(spacing: 14) {
+            Image(systemName: "music.note")
+                .font(.system(size: 25, weight: .medium)).foregroundStyle(.pink)
+                .frame(width: 58, height: 58)
+                .background(Color.pink.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 5) {
+                Text(summary.isEmpty ? "暂无歌曲信息" : summary)
+                    .font(.headline).fixedSize(horizontal: false, vertical: true)
+                Text(connected ? "音乐已连接" : "等待音乐连接")
+                    .font(.caption).foregroundStyle(AppPalette.secondary)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 6)
+    }
+}
+
 private struct DeviceRefreshSettingsView: View {
     @ObservedObject var ble: BleLink
 
     var body: some View {
         Form {
+            AppPageHeader(title: "屏幕刷新", subtitle: "", systemImage: "speedometer")
             Section {
                 Picker("刷新速度", selection: Binding(get: { ble.screenMHz }, set: { ble.setScreenMHz($0) })) {
                     Text("40 MHz").tag(40)
                     Text("60 MHz").tag(60)
                     Text("80 MHz").tag(80)
                 }
+                .pickerStyle(.segmented)
                 .disabled(!ble.isReady)
-                Toggle("快速刷屏", isOn: Binding(get: { ble.screenFast == 1 }, set: { ble.setScreenFast($0) }))
+                Toggle(isOn: Binding(get: { ble.screenFast == 1 }, set: { ble.setScreenFast($0) })) {
+                    Label("快速刷屏", systemImage: "bolt.fill")
+                }
                     .disabled(!ble.isReady)
             } footer: {
                 Text("更改后圆屏会重启。若出现花屏，请恢复 40 MHz 并关闭快速刷屏。")
@@ -294,14 +397,26 @@ struct DeviceConnectionDetailsView: View {
     var body: some View {
         Form {
             Section {
+                VStack(spacing: 12) {
+                    DeviceProductImage().frame(width: 130, height: 142).accessibilityHidden(true)
+                    Text(ble.device.name).font(.title2.bold()).multilineTextAlignment(.center)
+                    DeviceConnectionLabel(connection: ble.device.connection)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 14)
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+            }
+            Section {
                 LabeledContentRow(symbol: "antenna.radiowaves.left.and.right",
                     title: "连接状态", value: ble.device.connection.title)
                     .accessibilityElement(children: .combine)
                     .accessibilityIdentifier("device.sheet.connection")
                 Button(action: connectionAction) {
                     Label(ble.isReady ? "断开连接" : ble.device.connection.busy ? "停止搜索" : "搜索圆屏",
-                        systemImage: ble.isReady ? "link.badge.plus" : "antenna.radiowaves.left.and.right")
+                        systemImage: ble.isReady ? "link" : "antenna.radiowaves.left.and.right")
                 }
+                .foregroundStyle(ble.isReady ? AppPalette.error : AppPalette.accent)
                 .accessibilityIdentifier("device.sheet.search")
             } footer: {
                 if !ble.isReady {
@@ -352,11 +467,11 @@ private struct LabeledContentRow: View {
     let value: String
 
     var body: some View {
-        HStack(spacing: 12) {
-            Label(title, systemImage: symbol)
+        HStack(alignment: .center, spacing: 12) {
+            AppSettingsLabel(title: title, systemImage: symbol)
             Spacer(minLength: 8)
-            Text(value).foregroundStyle(AppPalette.secondary)
-                .multilineTextAlignment(.trailing)
+            Text(value).font(.subheadline).foregroundStyle(AppPalette.secondary)
+                .multilineTextAlignment(.trailing).fixedSize(horizontal: false, vertical: true)
         }
     }
 }
@@ -373,19 +488,24 @@ struct NavigationStyleControls: View {
     @ObservedObject var settings: Settings
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Picker("导航风格", selection: $settings.theme) {
-                ForEach(Settings.themeOrder, id: \.self) { theme in
-                    Text(Settings.themeName(theme)).tag(theme)
-                }
-            }
-            .pickerStyle(.menu)
-            .tint(AppPalette.accent)
-            .accessibilityIdentifier("display.style")
+        HStack(alignment: .center, spacing: 16) {
             if MapStylePolicy.usesAreaDetails(settings.theme) {
                 NavigationStylePreview(theme: settings.theme, night: settings.paletteNight)
+                    .frame(width: 110, height: 110)
             }
+            VStack(alignment: .leading, spacing: 10) {
+                Picker("导航风格", selection: $settings.theme) {
+                    ForEach(Settings.themeOrder, id: \.self) { theme in
+                        Text(Settings.themeName(theme)).tag(theme)
+                    }
+                }
+                .pickerStyle(.menu)
+                .tint(AppPalette.accent)
+                .accessibilityIdentifier("display.style")
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .padding(.vertical, MapStylePolicy.usesAreaDetails(settings.theme) ? 6 : 0)
     }
 }
 
@@ -399,7 +519,6 @@ private struct NavigationStylePreview: View {
             .resizable().scaledToFit()
             .frame(maxWidth: 156)
             .clipShape(Circle())
-            .frame(maxWidth: .infinity)
             .accessibilityLabel(Settings.themeName(theme) + (night ? " 夜间预览" : " 白天预览"))
             .accessibilityIdentifier("display.style.preview")
     }

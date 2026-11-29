@@ -268,6 +268,158 @@ do {
     check(!feeder.currentMapMessage.isEmpty, "Stale-location refresh gives visible feedback")
 }
 
+// A manual current-area refresh delivers the retained roads immediately but
+// must still enter the provider, even when the finished packet is fresh on disk.
+do {
+    resetBoundaries()
+    let clock = Clock(), builder = Builder()
+    builder.action = { index, request, _ in
+        if index == 1 { return packet(request) }
+        let x = request.node.x, y = request.node.y
+        return MapGeo.encodeChunk(frameId: request.frame.id, cx: x, cy: y, half: 2400,
+            feats: [.init(cls: 2, poly: false, pts: [x - 500, y + 40, x + 500, y + 40])],
+            maxBytes: MapFeeder.MAX_BYTES, maxFeat: MapFeeder.MAX_FEAT)
+    }
+    let feeder = MapFeeder(cache: newCache("manual-provider", clock: clock),
+        now: { clock.date }, buildPacket: builder.build)
+    feeder.onNaviStart()
+    defer { feeder.onNaviEnd() }
+    locate(feeder, frame: reference, x: 0)
+    waitFor("fresh packet before explicit refresh") { ble.maps.count == 1 }
+    let first = ble.maps[0]
+    ble.deliverAck(first, to: feeder)
+    feeder.refreshCurrentMap()
+    waitFor("manual refresh reaches the provider despite fresh finished cache") { builder.requests.count == 2 }
+    waitFor("refreshed provider result sent") {
+        if let pending = ble.maps.last, pending.bytes == first.bytes { ble.deliverAck(pending, to: feeder) }
+        return ble.maps.contains { $0.bytes != first.bytes }
+    }
+    check(builder.requests.count == 2, "One explicit refresh requests exactly one provider update")
+    check(ble.maps.contains { $0.bytes == first.bytes } && ble.maps.last!.bytes != first.bytes,
+          "The old map remains usable until the updated provider geometry is valid")
+}
+
+// Network/foreground recovery can wake a transient retry early, while the same
+// environment notification never bypasses a real provider cooldown.
+do {
+    resetBoundaries()
+    let clock = Clock(), builder = Builder()
+    builder.action = { index, request, _ in
+        if index == 2 { throw MapServiceError.timeout }
+        return packet(request)
+    }
+    let feeder = MapFeeder(cache: newCache("manual-provider-retry", clock: clock),
+        now: { clock.date }, buildPacket: builder.build)
+    feeder.onNaviStart()
+    defer { feeder.onNaviEnd() }
+    locate(feeder, frame: reference, x: 0)
+    waitFor("retained roads before failed explicit refresh") { ble.maps.count == 1 }
+    ble.deliverAck(ble.maps[0], to: feeder)
+    feeder.refreshCurrentMap()
+    waitFor("explicit refresh fails") { feeder.readiness.phase == .retrying }
+    if let pending = ble.maps.last { ble.deliverAck(pending, to: feeder) }
+    clock.advance(3.1)
+    feeder.retryPendingTransfers()
+    waitFor("explicit refresh retry reaches provider again") { builder.requests.count == 3 }
+    waitFor("explicit refresh retry completes") { feeder.readiness.phase != .preparing && feeder.readiness.phase != .retrying }
+    check(builder.requests.count == 3, "A failed explicit refresh cannot claim success by rereading the old fresh cache")
+    let builds = builder.requests.count
+    clock.advance(1)
+    feeder.retryPendingTransfers()
+    drain()
+    check(builder.requests.count == builds, "A completed explicit refresh clears its pending request and stops rebuilding the same area")
+}
+do {
+    resetBoundaries()
+    let clock = Clock(), builder = Builder()
+    builder.action = { index, request, _ in
+        if index == 1 { throw NSError(domain: NSURLErrorDomain, code: NSURLErrorNetworkConnectionLost) }
+        return packet(request)
+    }
+    let feeder = MapFeeder(cache: newCache("network-wake", clock: clock),
+        now: { clock.date }, buildPacket: builder.build)
+    feeder.onNaviStart()
+    locate(feeder, frame: reference, x: 0)
+    waitFor("network failure before restoration") { feeder.readiness.phase == .retrying }
+    clock.advance(0.5)
+    feeder.recoverCurrentMapAfterEnvironmentChange()
+    waitFor("restored network wakes current map") { ble.maps.count == 1 }
+    check(builder.requests.count == 2 && ble.isReady, "A restored path retries a fresh retained pose without reconnecting")
+    ble.deliverAck(ble.maps[0], to: feeder)
+    check(feeder.chunkAcked && feeder.readiness.coverage == .covered, "Network wake still requires the actual map acknowledgement")
+    feeder.onNaviEnd()
+    let count = builder.requests.count
+    clock.advance(1)
+    feeder.recoverCurrentMapAfterEnvironmentChange()
+    drain()
+    check(builder.requests.count == count, "Environment changes cannot revive an ended map session")
+}
+do {
+    resetBoundaries()
+    let clock = Clock(), builder = Builder()
+    builder.action = { index, request, _ in
+        if index == 1 { throw MapServiceError.http(status: 429, retryAfter: 60) }
+        return packet(request)
+    }
+    let feeder = MapFeeder(cache: newCache("cooldown-wake", clock: clock),
+        now: { clock.date }, buildPacket: builder.build)
+    feeder.onNaviStart()
+    defer { feeder.onNaviEnd() }
+    locate(feeder, frame: reference, x: 0)
+    waitFor("provider cooldown recorded") { feeder.readiness.phase == .retrying }
+    let deadline = feeder.readiness.retryAt
+    clock.advance(5)
+    feeder.recoverCurrentMapAfterEnvironmentChange()
+    drain()
+    check(builder.requests.count == 1 && feeder.readiness.retryAt == deadline,
+          "Network or foreground wake cannot shorten or extend Retry-After")
+    clock.advance(55.1)
+    locate(feeder, frame: reference, x: 0)
+    waitFor("provider resumes after its real cooldown") { ble.maps.count == 1 }
+    check(builder.requests.count == 2, "The first fresh fix after cooldown resumes the pending map automatically")
+}
+
+// A provider that never completes must not keep fetching=true indefinitely.
+// Cancelling its token releases the worker; the late result cannot replace the
+// retained confirmed map before the bounded retry has produced a new packet.
+do {
+    resetBoundaries()
+    let clock = Clock(), builder = Builder()
+    let providerExited = DispatchSemaphore(value: 0)
+    builder.action = { index, request, token in
+        if index == 2 {
+            let deadline = Date().addingTimeInterval(3)
+            while !token.isCancelled, Date() < deadline { Thread.sleep(forTimeInterval: 0.005) }
+            precondition(token.isCancelled, "Controller watchdog must cancel the stalled provider")
+            providerExited.signal()
+        }
+        return packet(request)
+    }
+    let feeder = MapFeeder(cache: newCache("stalled-provider", clock: clock),
+        now: { clock.date }, buildPacket: builder.build)
+    feeder.onNaviStart()
+    defer { feeder.onNaviEnd() }
+    locate(feeder, frame: reference, x: 0)
+    waitFor("confirmed map before a stalled update") { ble.maps.count == 1 }
+    let retained = ble.maps[0]
+    ble.deliverAck(retained, to: feeder)
+    clock.advance(1)
+    locate(feeder, frame: reference, x: 1800)
+    waitFor("next provider update stalled") { builder.requests.count == 2 }
+    clock.advance(121)
+    locate(feeder, frame: reference, x: 1800)
+    check(providerExited.wait(timeout: .now() + 1) == .success, "The fetch watchdog interrupts the obsolete provider token")
+    drain()
+    check(MapPipelineTrace.count("map-preparation-timeout") == 1 &&
+          feeder.readiness.phase == .retrying && ble.maps.count == 1 && feeder.chunkAcked,
+          "A stuck update retains the acknowledged map and enters bounded retry once")
+    clock.advance(3.1)
+    feeder.retryPendingTransfers()
+    waitFor("stalled provider recovered without reconnect") { ble.maps.count == 2 }
+    check(builder.requests.count == 3 && ble.maps.last!.id != retained.id,
+          "Only the new provider attempt can replace the map after watchdog recovery")
+}
+
 // A blocked provider result may finish after a newer request starts. A cancelled
 // old callback must not replace the current position's packet.
 do {

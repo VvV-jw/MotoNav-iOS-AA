@@ -6,7 +6,7 @@ import SwiftUI
 /// 缺少地图所需 Key 时自动提示；和风天气可选，保存后即可使用。
 struct KeySetupView: View {
     var embedded = false
-    @ObservedObject var settings = Settings.shared
+    @ObservedObject private var settings = Settings.shared
     @Environment(\.dismiss) private var dismiss
     @State private var amapIn = Settings.shared.amapKey
     @State private var copied = false
@@ -22,79 +22,94 @@ struct KeySetupView: View {
     }
 
     private var setupContents: some View {
-        ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    Text("高德用于搜索、导航、普通底图和卫星图；和风天气用于圆屏天气。请使用自己的服务账号 Key，只保存在这台手机上。")
-                        .font(.subheadline).foregroundColor(ContentView.sub)
-
-                    // 高德
-                    CardView {
-                        HStack {
-                            Text("高德 Key").foregroundColor(AppPalette.text).bold()
-                            Text("必填").font(.caption).foregroundColor(AppPalette.text)
-                            Spacer()
-                            Text(Settings.mask(settings.amapKeyInUse)).font(.caption).foregroundColor(ContentView.sub)
-                        }
-                        Text("不填的话搜索、导航、巡航都用不了").font(.caption).foregroundColor(ContentView.sub)
-                        step(1, "打开高德开放平台，用手机号注册并完成实名认证")
-                        step(2, "控制台 →「应用管理」→「我的应用」→「创建新应用」，再点「添加 Key」")
-                        step(3, "服务平台选「iOS 平台」，安全码（Bundle ID）填下面这个：")
-                        HStack {
-                            Text(bundleID).font(.system(.callout, design: .monospaced)).foregroundColor(AppPalette.accent)
-                                .textSelection(.enabled)
-                            Spacer()
-                            Button(copied ? "已复制" : "复制") {
-                                UIPasteboard.general.string = bundleID
-                                copied = true
-                            }
-                            .font(.subheadline.bold()).foregroundColor(AppPalette.text)
-                        }
-                        .padding(10)
-                        .background(RoundedRectangle(cornerRadius: 10).fill(ContentView.bg))
-                        step(4, "把生成的 Key 复制，粘贴到下面")
-                        keyField("粘贴高德 Key", text: $amapIn)
-                        Link(destination: URL(string: "https://console.amap.com/dev/key/app")!) {
-                            Label("打开高德开放平台", systemImage: "safari").font(.subheadline).foregroundColor(AppPalette.accent)
-                        }
-                    }
-
-                    CardView {
-                        WeatherSettingsView()
-                    }
-
-                    PillButton(title: "保存地图 Key", color: AppPalette.action) { save() }
-                    Button("以后再说") { dismiss() }
-                        .font(.subheadline).foregroundColor(ContentView.sub)
-                        .frame(maxWidth: .infinity)
-                }
-                .padding(16)
+        Form {
+            Section {
+                AppPageHeader(title: "地图与天气", subtitle: "", systemImage: "map.fill")
             }
-            .background(ContentView.bg.ignoresSafeArea())
-            .navigationTitle("地图与天气")
-            .navigationBarTitleDisplayMode(.inline)
-    }
+            .listRowBackground(Color.clear)
 
-    private func step(_ n: Int, _ t: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text("\(n)").font(.caption.bold()).foregroundColor(AppPalette.actionText)
-                .frame(width: 18, height: 18).background(Circle().fill(AppPalette.accent))
-            Text(t).font(.footnote).foregroundColor(AppPalette.text).fixedSize(horizontal: false, vertical: true)
+            Section {
+                HStack {
+                    Label("高德地图", systemImage: "map")
+                    Spacer(minLength: 12)
+                    Text(settings.keysMissing ? "未配置" : "已配置")
+                        .foregroundStyle(settings.keysMissing ? AppPalette.warning : AppPalette.success)
+                }
+                keyField("粘贴高德 Key", text: $amapIn)
+                Button(action: save) {
+                    Label("保存地图 Key", systemImage: "checkmark")
+                }
+                .accessibilityIdentifier("map.key.save")
+            } header: {
+                Text("导航服务")
+            } footer: {
+                Text("Key 仅保存在这台 iPhone。")
+            }
+
+            Section {
+                NavigationLink {
+                    WeatherSettingsView()
+                        .navigationTitle("天气")
+                        .navigationBarTitleDisplayMode(.inline)
+                        .appScreen()
+                } label: {
+                    WeatherConfigurationRow()
+                }
+            } header: {
+                Text("天气服务")
+            }
+
+            Section {
+                DisclosureGroup {
+                    Text("在高德开放平台创建应用，添加 iOS 平台 Key，并将安全码设为下方的应用标识。")
+                        .font(.footnote).foregroundStyle(AppPalette.secondary)
+                    Text(bundleID)
+                        .font(.footnote).textSelection(.enabled)
+                        .foregroundStyle(AppPalette.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button {
+                        UIPasteboard.general.string = bundleID
+                        copied = true
+                    } label: {
+                        Label(copied ? "已复制应用标识" : "复制应用标识", systemImage: copied ? "checkmark" : "doc.on.doc")
+                    }
+                    Link(destination: URL(string: "https://console.amap.com/dev/key/app")!) {
+                        Label("打开高德开放平台", systemImage: "arrow.up.right.square")
+                    }
+                } label: {
+                    Label("获取地图授权", systemImage: "key")
+                }
+            }
+
+            if !embedded {
+                Section {
+                    Button("以后再说") { dismiss() }
+                        .foregroundStyle(AppPalette.secondary)
+                }
+            }
         }
+        .appListSurface()
+        .navigationTitle("地图与天气")
+        .navigationBarTitleDisplayMode(.inline)
     }
 
     private func keyField(_ placeholder: String, text: Binding<String>) -> some View {
         HStack {
             TextField(placeholder, text: text)
                 .textFieldStyle(.plain)
-                .foregroundColor(AppPalette.text)
-                .disableAutocorrection(true)
+                .foregroundStyle(AppPalette.text)
+                .autocorrectionDisabled()
                 .textInputAutocapitalization(.never)
-            Button("粘贴") { if let s = UIPasteboard.general.string { text.wrappedValue = s.trimmingCharacters(in: .whitespacesAndNewlines) } }
-                .font(.subheadline.bold()).foregroundColor(AppPalette.accent)
+                .accessibilityIdentifier("map.key.input")
+            Button {
+                if let value = UIPasteboard.general.string { text.wrappedValue = value.trimmingCharacters(in: .whitespacesAndNewlines) }
+            } label: {
+                Image(systemName: "doc.on.clipboard")
+                    .accessibilityLabel("粘贴")
+            }
+            .buttonStyle(.borderless)
+            .accessibilityIdentifier("map.key.paste")
         }
-        .padding(10)
-        .background(RoundedRectangle(cornerRadius: 10).fill(ContentView.bg))
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(ContentView.stroke, lineWidth: 1))
     }
 
     private func save() {
@@ -102,5 +117,18 @@ struct KeySetupView: View {
         settings.amapKey = amapIn
         if settings.amapKeyInUse != oldAmap { settings.applyAmapKey() }     // 马上生效，不用重启
         dismiss()
+    }
+}
+
+private struct WeatherConfigurationRow: View {
+    @ObservedObject private var weather = Weather.shared
+
+    var body: some View {
+        HStack {
+            Label("和风天气", systemImage: "cloud.sun")
+            Spacer(minLength: 12)
+            Text(weather.host.isEmpty || weather.key.isEmpty ? "未配置" : "已配置")
+                .foregroundStyle(AppPalette.secondary)
+        }
     }
 }

@@ -10,6 +10,7 @@ struct MediaConnectionSync {
     private var modeSentAt: TimeInterval?
     private var snapshotAttempt = 0
     private var snapshotSentAt: TimeInterval?
+    private var snapshotCheckedAt: TimeInterval?
 
     mutating func configure(_ enabled: Bool) {
         guard desired != enabled else { return }
@@ -21,6 +22,7 @@ struct MediaConnectionSync {
         actual = nil
         modeAttempt = 0; modeSentAt = nil
         snapshotAttempt = 0; snapshotSentAt = nil
+        snapshotCheckedAt = nil
     }
 
     mutating func acknowledge(_ enabled: Bool) { actual = enabled }
@@ -33,9 +35,16 @@ struct MediaConnectionSync {
     }
 
     mutating func snapshotCommand(now: TimeInterval, ready: Bool, metadataReady: Bool) -> String? {
-        if metadataReady { snapshotAttempt = 0; snapshotSentAt = nil; return nil }
-        guard ready, now.isFinite, desired, actual == true,
-              due(now: now, sentAt: snapshotSentAt, attempt: snapshotAttempt) else { return nil }
+        guard ready, now.isFinite, desired, actual == true else { return nil }
+        if metadataReady {
+            snapshotAttempt = 0; snapshotSentAt = nil
+            guard let checked = snapshotCheckedAt else { snapshotCheckedAt = now; return nil }
+            guard now >= checked + 60 else { return nil }
+            snapshotCheckedAt = now
+            return "#AMS?"
+        }
+        snapshotCheckedAt = nil
+        guard due(now: now, sentAt: snapshotSentAt, attempt: snapshotAttempt) else { return nil }
         snapshotSentAt = now; snapshotAttempt = min(5, snapshotAttempt + 1)
         return "#AMS?"
     }

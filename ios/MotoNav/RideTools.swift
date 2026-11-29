@@ -152,50 +152,93 @@ final class RideRecorder: ObservableObject {
 }
 
 struct RideHistoryView: View {
-    @ObservedObject var recorder = RideRecorder.shared
+    @ObservedObject private var recorder = RideRecorder.shared
     @State private var exportURL: URL?
     var body: some View {
         List {
             if let ride = recorder.active {
-                Text("记录中 · \(ride.mode) · \(Int(ride.meters)) 米 · 已接收 \(ride.pointCount) 点")
-                Text("轨迹在后台增量保存；定位中断处会分段，结束后可导出完整 GPX。")
-                    .font(.caption).foregroundColor(AppPalette.secondary)
+                Section {
+                    Label("正在记录", systemImage: "record.circle.fill")
+                        .foregroundStyle(AppPalette.success)
+                    Text("\(ride.mode) · \(NaviBridge.distText(Int(ride.meters)))")
+                        .font(.headline)
+                    Text("已接收 \(ride.pointCount) 个轨迹点")
+                        .font(.footnote).foregroundStyle(AppPalette.secondary)
+                }
             }
-            if recorder.loading { ProgressView("正在读取轨迹目录…") }
-            if recorder.migrating { Text("正在后台整理旧版轨迹，原文件保留。可继续使用导航。") .font(.caption) }
-            if recorder.retainedLegacy > 0 {
-                Text("有 \(recorder.retainedLegacy) 份旧版轨迹暂未整理，原文件仍在本机。") .foregroundColor(AppPalette.warning)
-                Text(recorder.legacyWarning).font(.caption).foregroundColor(AppPalette.secondary)
+            if recorder.loading || recorder.migrating || recorder.retainedLegacy > 0 || !recorder.error.isEmpty {
+                Section {
+                    if recorder.loading { ProgressView("正在读取轨迹目录…") }
+                    if recorder.migrating {
+                        Label("正在整理旧版轨迹", systemImage: "arrow.triangle.2.circlepath")
+                            .font(.subheadline).foregroundStyle(AppPalette.secondary)
+                    }
+                    if recorder.retainedLegacy > 0 {
+                        DisclosureGroup {
+                            Text(recorder.legacyWarning).font(.footnote).foregroundStyle(AppPalette.secondary)
+                        } label: {
+                            Label("\(recorder.retainedLegacy) 份旧轨迹待整理", systemImage: "exclamationmark.circle")
+                                .foregroundStyle(AppPalette.warning)
+                        }
+                    }
+                    if !recorder.error.isEmpty {
+                        Label(recorder.error, systemImage: "exclamationmark.circle")
+                            .font(.footnote).foregroundStyle(AppPalette.error)
+                    }
+                }
             }
-            if !recorder.error.isEmpty { Text(recorder.error).foregroundColor(AppPalette.error) }
             ForEach(recorder.rides) { ride in
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(ride.started, style: .date)
-                    Text("\(ride.mode) · \(NaviBridge.distText(Int(ride.meters))) · \(ride.pointCount) 个轨迹点 · \(ride.segments) 段")
-                    if ride.recovered { Text("上次中断前已保存的记录").font(.caption).foregroundColor(AppPalette.secondary) }
-                    if ride.readProblem { Text("记录暂时无法完整读取，原文件保留。") .font(.caption).foregroundColor(AppPalette.warning) }
-                    HStack {
-                        Button(recorder.exportingID == ride.id ? "正在导出…" : "导出 GPX") {
-                            recorder.export(ride) { result in if case .success(let url) = result { exportURL = url } }
-                        }.disabled(recorder.exportingID != nil || recorder.deleting.contains(ride.id) || ride.readProblem)
-                        Spacer()
-                        Button(recorder.deleting.contains(ride.id) ? "正在删除…" : "删除", role: .destructive) { recorder.remove(ride) }
-                            .disabled(recorder.deleting.contains(ride.id) || recorder.exportingID == ride.id)
-                    }.buttonStyle(AppListActionStyle())
-                }.listRowBackground(AppPalette.surface)
+                RideHistoryRow(ride: ride, exporting: recorder.exportingID == ride.id,
+                    deleting: recorder.deleting.contains(ride.id),
+                    canExport: recorder.exportingID == nil && !recorder.deleting.contains(ride.id) && !ride.readProblem,
+                    canDelete: !recorder.deleting.contains(ride.id) && recorder.exportingID != ride.id,
+                    export: { recorder.export(ride) { result in if case .success(let url) = result { exportURL = url } } },
+                    delete: { recorder.remove(ride) })
+                    .listRowBackground(AppPalette.surface)
             }
             if recorder.hasOlder || recorder.hasNewer {
-                HStack {
-                    Button("上一页") { recorder.newer() }.disabled(!recorder.hasNewer || recorder.loading)
-                    Spacer()
-                    Button("下一页") { recorder.older() }.disabled(!recorder.hasOlder || recorder.loading)
+                Section {
+                    HStack {
+                        Button {
+                            recorder.newer()
+                        } label: {
+                            Label("上一页", systemImage: "chevron.left").frame(minHeight: 44)
+                        }
+                        .disabled(!recorder.hasNewer || recorder.loading)
+                        Spacer()
+                        Button {
+                            recorder.older()
+                        } label: {
+                            Label("下一页", systemImage: "chevron.right").frame(minHeight: 44)
+                        }
+                        .disabled(!recorder.hasOlder || recorder.loading)
+                    }
+                    .buttonStyle(.borderless)
+                    Button {
+                        recorder.latest()
+                    } label: {
+                        Label("回到最新记录", systemImage: "arrow.up.to.line")
+                    }
+                    .disabled(recorder.loading)
                 }
-                Button("回到最新记录") { recorder.latest() }.disabled(recorder.loading)
             }
             if recorder.rides.isEmpty && recorder.active == nil && !recorder.loading && !recorder.migrating {
-                Text("真实导航或巡航开始时自动记录；模拟导航不记录。")
+                Section {
+                    VStack(spacing: 12) {
+                        Image(systemName: "map").font(.largeTitle).foregroundStyle(AppPalette.accent)
+                            .accessibilityHidden(true)
+                        Text("暂无骑行轨迹").font(.title3.weight(.semibold))
+                        Text("真实导航或巡航开始时自动记录；模拟导航不记录。")
+                            .font(.subheadline).foregroundStyle(AppPalette.secondary)
+                            .multilineTextAlignment(.center)
+                    }
+                    .frame(maxWidth: .infinity).padding(.vertical, 30)
+                }
+                .listRowBackground(Color.clear)
             }
-        }.appListSurface().navigationTitle("骑行轨迹")
+        }
+        .listStyle(.insetGrouped).appListSurface()
+        .navigationTitle("骑行轨迹").navigationBarTitleDisplayMode(.inline)
         .appScreen()
         .onAppear { recorder.refreshHistory() }
         .sheet(isPresented: Binding(get: { exportURL != nil }, set: { if !$0 { exportURL = nil } })) {
@@ -203,6 +246,54 @@ struct RideHistoryView: View {
         }
     }
 }
+
+private struct RideHistoryRow: View {
+    let ride: RideRecorder.Ride
+    let exporting: Bool
+    let deleting: Bool
+    let canExport: Bool
+    let canDelete: Bool
+    let export: () -> Void
+    let delete: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(ride.started, style: .date).font(.headline)
+            Label("\(ride.mode) · \(NaviBridge.distText(Int(ride.meters)))", systemImage: "point.topleft.down.curvedto.point.bottomright.up")
+                .font(.subheadline)
+            Text("\(ride.pointCount) 个轨迹点 · \(ride.segments) 段")
+                .font(.footnote).foregroundStyle(AppPalette.secondary)
+            if ride.recovered {
+                Label("已恢复上次中断前的记录", systemImage: "arrow.counterclockwise")
+                    .font(.footnote).foregroundStyle(AppPalette.secondary)
+            }
+            if ride.readProblem {
+                Label("记录暂时无法完整读取，原文件保留。", systemImage: "exclamationmark.circle")
+                    .font(.footnote).foregroundStyle(AppPalette.warning)
+            }
+            HStack {
+                Button(action: export) {
+                    Label(exporting ? "正在导出…" : "导出 GPX", systemImage: "square.and.arrow.up")
+                        .frame(minHeight: 44)
+                }
+                .disabled(!canExport)
+                Spacer()
+                Button(role: .destructive, action: delete) {
+                    if deleting {
+                        ProgressView().accessibilityLabel("正在删除…")
+                    } else {
+                        Image(systemName: "trash").frame(minWidth: 44, minHeight: 44)
+                            .accessibilityLabel("删除")
+                    }
+                }
+                .disabled(!canDelete)
+            }
+            .buttonStyle(.borderless)
+        }
+        .padding(.vertical, 6)
+    }
+}
+
 struct ExportSheet: UIViewControllerRepresentable {
     let url: URL
     func makeUIViewController(context: Context) -> UIActivityViewController { UIActivityViewController(activityItems: [url], applicationActivities: nil) }

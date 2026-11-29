@@ -1,6 +1,7 @@
 import Foundation
 
 protocol MapStorageFailure: Error { var isStorageBlocked: Bool { get } }
+protocol MapCancellationFailure: Error { var isMapCancelled: Bool { get } }
 
 /// Provider boundaries report structured failures; messages and request URLs are never parsed.
 enum MapServiceError: Error, LocalizedError {
@@ -52,6 +53,9 @@ enum MapFailurePolicy {
     }
     static func classify(_ error: Error, depth: Int = 0) -> Decision {
         guard depth < 10 else { return unknown }
+        if let cancellation = error as? MapCancellationFailure, cancellation.isMapCancelled {
+            return Decision(category: .cancelled, action: .cancel, message: "地图任务已取消，已保存地图仍可使用")
+        }
         if let service = error as? MapServiceError {
             switch service {
             case .http(let status, let retryAfter) where status == 429 || status == 503:

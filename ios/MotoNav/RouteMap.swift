@@ -159,7 +159,7 @@ final class RouteMapDelegate: NSObject, MAMapViewDelegate {
                 ? UIColor(red: 72.0 / 255, green: 200.0 / 255, blue: 255.0 / 255, alpha: 1)
                 : UIColor(red: 49.0 / 255, green: 182.0 / 255, blue: 255.0 / 255, alpha: 1)
         case MapStylePolicy.gta6:
-            return UIColor(red: 253.0 / 255, green: 126.0 / 255, blue: 169.0 / 255, alpha: 1)
+            return UIColor(AppPalette.accent)
         default:
             return UIColor(red: 0.22, green: 0.48, blue: 0.70, alpha: 1)
         }

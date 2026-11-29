@@ -83,6 +83,12 @@ enum AmapShare {
 }
 final class MusicBridge {
     static let shared = MusicBridge()
+    private(set) var recoveryCount = 0
+    func recoverMetadata() {
+        recoveryCount += 1
+        BleLink.shared.objectWillChange.send()
+        BleLink.shared.mediaSongInfo = "测试歌曲信息恢复请求：\(recoveryCount)"
+    }
     func authorize() {}; func syncMode() {}; func refresh(force: Bool) {}; func syncLyrics(force: Bool) {}
 }
 final class Speech { static let shared = Speech(); func test() {}; func stopNow() {} }

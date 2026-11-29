@@ -17,6 +17,9 @@ The replay covers:
 - Finished cruise packets persisted at their selected cache nodes.
 - Reconstructing the cache and controller reuses saved packets without a provider.
 - Heartbeat fetch retries without a new GPS fix, with a fresh retained pose.
+- Network/foreground wake retrying transient failures without bypassing Retry-After.
+- Explicit refresh reaching the provider even when a fresh finished packet exists.
+- A stalled provider watchdog retaining confirmed roads and rejecting late results.
 - Refusing new downloads when the retained pose is older than 15 seconds.
 - Cancelled provider work finishing after the car has moved.
 - Retained-packet acknowledgement retries while map preparation is memory-paused.

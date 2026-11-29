@@ -396,6 +396,73 @@ let preservedAfterAuthorization = try GtaVectorMaps.build(frame, cx: 0, cy: 0, s
 }
 check(preservedAfterAuthorization.bytes == expected && preservedAfterAuthorization.fromCache == ranges.count,
       "Authorization failure preserves cached roads and valid empty ocean tiles")
+// A current-area request must not wait for the foreground run-loop's prefetch
+// timer to cancel a slower, unrelated route job that owns the shared builder.
+do {
+    final class Outcomes {
+        private let lock = NSLock()
+        private var current: Data?
+        private var prefetchFailure: MapFailurePolicy.Category?
+        private var prefetchDownloads = 0
+        func completedCurrent(_ bytes: Data) { lock.lock(); current = bytes; lock.unlock() }
+        func interruptedPrefetch(_ error: Error) {
+            lock.lock(); prefetchFailure = MapFailurePolicy.classify(error).category; lock.unlock()
+        }
+        func downloaded() { lock.lock(); prefetchDownloads += 1; lock.unlock() }
+        func snapshot() -> (current: Data?, failure: MapFailurePolicy.Category?, downloads: Int) {
+            lock.lock(); defer { lock.unlock() }
+            return (current, prefetchFailure, prefetchDownloads)
+        }
+    }
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("motonav-priority-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let seeded = try GtaVectorMaps.build(frame, cx: 0, cy: 0, shouldCancel: { false }, cacheDirectory: directory) { url in
+        if url.path == "/planet" { return manifest }
+        return url.path.hasSuffix("/14/13484/6201.pbf") ? raw : Data()
+    }
+    let outcome = Outcomes(), group = DispatchGroup()
+    let prefetchAtBoundary = DispatchSemaphore(value: 0), releasePrefetch = DispatchSemaphore(value: 0)
+    let currentRegistered = DispatchSemaphore(value: 0)
+    group.enter()
+    DispatchQueue.global(qos: .utility).async {
+        defer { group.leave() }
+        do {
+            _ = try GtaVectorMaps.build(frame, cx: 0, cy: 0, shouldCancel: { false },
+                beforeDownload: {
+                    prefetchAtBoundary.signal()
+                    precondition(releasePrefetch.wait(timeout: .now() + 3) == .success,
+                                 "Priority replay must release its provider boundary")
+                }, cacheDirectory: directory, fetch: { url in
+                    outcome.downloaded()
+                    return url.path == "/planet" ? manifest : Data()
+                }, forceRefresh: true, refreshAfter: Date().addingTimeInterval(1), priority: .prefetch)
+        } catch { outcome.interruptedPrefetch(error) }
+    }
+    check(prefetchAtBoundary.wait(timeout: .now() + 3) == .success, "Prefetch owns the real shared builder before the replay")
+    group.enter()
+    DispatchQueue.global(qos: .userInitiated).async {
+        defer { group.leave() }
+        do {
+            let current = try GtaVectorMaps.build(frame, cx: 0, cy: 0, shouldCancel: {
+                currentRegistered.signal(); return false
+            }, cacheDirectory: directory) { _ in throw MapServiceError.timeout }
+            outcome.completedCurrent(current.bytes)
+        } catch { }
+    }
+    check(currentRegistered.wait(timeout: .now() + 3) == .success,
+          "The current-area request registers priority while prefetch still owns the builder")
+    releasePrefetch.signal()
+    check(group.wait(timeout: .now() + 4) == .success, "Priority recovery completes without a UI timer or BLE reconnect")
+    let result = outcome.snapshot()
+    check(result.failure == .cancelled && result.downloads == 0,
+          "Prefetch yields before HTTP and its yield cannot become a network failure")
+    check(result.current == seeded.bytes && result.current == expected,
+          "Current-area work acquires the builder and preserves all validated raw cached tiles")
+    let resumed = try GtaVectorMaps.build(frame, cx: 0, cy: 0, shouldCancel: { false },
+        cacheDirectory: directory, fetch: { _ in throw MapServiceError.timeout }, priority: .prefetch)
+    check(resumed.bytes == expected && resumed.fromCache == ranges.count,
+          "Yielded prefetch resumes from its complete cache after the current map finishes")
+}
 if let output = ProcessInfo.processInfo.environment["MOTONAV_TEST_OUTPUT"] {
     let destination = URL(fileURLWithPath: output, isDirectory: true)
     try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)

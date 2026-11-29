@@ -183,21 +183,67 @@ struct WeatherSettingsView: View {
     @State private var key = Weather.shared.key
     @State private var error = ""
     var body: some View {
-        DisclosureGroup("和风天气 · 可选配置") {
-            Text("填写 API Host 和 API Key 后，可在圆屏查询当前天气和逐小时预报。")
-                .font(.caption).foregroundColor(ContentView.sub)
-            TextField("API Host：xxxx.qweatherapi.com", text: $host).textInputAutocapitalization(.never).autocorrectionDisabled()
-            SecureField("API Key", text: $key).textInputAutocapitalization(.never).autocorrectionDisabled()
-            Button("保存天气配置") {
-                do { try weather.save(host: host, key: key.trimmingCharacters(in: .whitespacesAndNewlines)); error = "" }
-                catch { self.error = error.localizedDescription }
+        Form {
+            Section {
+                AppPageHeader(title: "天气", subtitle: weather.info, systemImage: "cloud.sun.fill")
             }
-            if !error.isEmpty { Text(error).foregroundColor(AppPalette.warning) }
-            Button("刷新天气") { weather.request(force: true) }
-            Text(weather.info).font(.caption)
-            Text(weather.detail).font(.caption).textSelection(.enabled)
-            Link("和风天气来源说明", destination: URL(string: "https://developer.qweather.com/attribution.html")!)
-        }.tint(ContentView.cyan)
+            .listRowBackground(Color.clear)
+
+            Section {
+                VStack(alignment: .leading, spacing: 8) {
+                    Label("服务地址", systemImage: "network")
+                        .font(.footnote).foregroundStyle(AppPalette.secondary)
+                    TextField("API Host：xxxx.qweatherapi.com", text: $host)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .keyboardType(.URL)
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    Label("访问密钥", systemImage: "key")
+                        .font(.footnote).foregroundStyle(AppPalette.secondary)
+                    SecureField("API Key", text: $key)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                }
+                Button(action: save) {
+                    Label("保存天气配置", systemImage: "checkmark")
+                }
+                if !error.isEmpty {
+                    Label(error, systemImage: "exclamationmark.circle")
+                        .font(.footnote).foregroundStyle(AppPalette.warning)
+                }
+            } header: {
+                Text("和风天气账户")
+            }
+
+            Section {
+                Button {
+                    weather.request(force: true)
+                } label: {
+                    Label("刷新天气", systemImage: "arrow.clockwise")
+                }
+                DisclosureGroup {
+                    Text(weather.detail)
+                        .font(.footnote).foregroundStyle(AppPalette.secondary)
+                        .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                } label: {
+                    Label("完整天气与预警", systemImage: "text.alignleft")
+                }
+            } header: {
+                Text("当前天气")
+            }
+
+            Section {
+                Link(destination: URL(string: "https://developer.qweather.com/attribution.html")!) {
+                    Label("和风天气来源说明", systemImage: "arrow.up.right.square")
+                }
+            }
+        }
+        .appListSurface()
+        .tint(AppPalette.accent)
+    }
+
+    private func save() {
+        do { try weather.save(host: host, key: key.trimmingCharacters(in: .whitespacesAndNewlines)); error = "" }
+        catch { self.error = error.localizedDescription }
     }
 }
 

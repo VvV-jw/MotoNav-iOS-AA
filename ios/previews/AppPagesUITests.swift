@@ -27,7 +27,7 @@ final class AppPagesUITests: XCTestCase {
         selectTab("设置", app: app)
         app.buttons["settings.voice"].tap()
         let volume = app.sliders["audio.navigation.volume"]
-        XCTAssertTrue(volume.waitForExistence(timeout: 5))
+        reveal(volume, app: app)
         XCTAssertEqual(app.staticTexts["audio.navigation.volume.value"].label, "100%")
         volume.adjust(toNormalizedSliderPosition: 0.25)
         XCTAssertEqual(app.staticTexts["audio.navigation.volume.value"].label, "25%")
@@ -220,7 +220,7 @@ final class AppPagesUITests: XCTestCase {
         let app = launch("page-navigation-drive-muted-large-font")
         let home = app.buttons["navigation.home"]
         let voice = app.buttons["navigation.resumeVoice"]
-        let speed = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "km/h")).firstMatch
+        let speed = app.buttons["navigation.simulate.speed"]
         XCTAssertTrue(home.waitForExistence(timeout: 5))
         XCTAssertTrue(home.isHittable)
         XCTAssertTrue(voice.isHittable)
@@ -323,21 +323,39 @@ final class AppPagesUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["沿测试道路直行"].exists)
     }
     func testMapHomeSearchKeepsMotorcyclePlanningExplicit() {
-        let app = launch("page-home-search-flow")
+        var app = launch("page-home-search-flow")
         let field = app.textFields["home.search"]
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["home.locate"].isHittable)
         field.tap(); field.typeText("test")
-        app.buttons.matching(NSPredicate(format: "label == %@", "搜索")).firstMatch.tap()
+        app.buttons["home.search.submit"].tap()
         let result = app.buttons.containing(.staticText, identifier: "测试目的地").firstMatch
         XCTAssertTrue(result.waitForExistence(timeout: 5)); result.tap()
         let picker = app.segmentedControls["home.travelMode"]
         XCTAssertTrue(picker.buttons.matching(NSPredicate(format: "label == %@", "摩托车")).firstMatch.exists)
         XCTAssertTrue(picker.buttons.matching(NSPredicate(format: "label == %@", "汽车")).firstMatch.exists)
-        XCTAssertTrue(app.textFields["sdk.motorcycle.plate"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["测试目的地"].exists)
+        app.buttons["home.panel.toggle"].tap()
+        let preference = app.descendants(matching: .any).matching(identifier: "home.route.preferences").firstMatch
+        reveal(preference, app: app)
+        preference.tap()
+        reveal(app.textFields["sdk.motorcycle.plate"], app: app)
         XCTAssertEqual(app.webViews.count, 0, "SDK planning never opens the old web route flow")
-        XCTAssertTrue(app.staticTexts["目的地：测试目的地"].exists)
         XCTAssertFalse(app.buttons["navigation.end"].exists)
+        app = launch("page-home-map-point-test")
+        app.buttons["home.perspective"].tap()
+        XCTAssertEqual(app.buttons["home.perspective"].value as? String, "三维")
+        app.buttons["preview.map.pick"].tap()
+        XCTAssertTrue(app.buttons["home.map.confirm"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["navigation.start"].exists, "A map tap must not start or plan a trip")
+        app.buttons["home.map.cancel"].tap()
+        XCTAssertFalse(app.buttons["home.map.confirm"].exists)
+        app.buttons["preview.map.pick"].tap()
+        app.buttons["home.map.confirm"].tap()
+        let launchNavigation = app.buttons["navigation.start"]
+        XCTAssertTrue(launchNavigation.waitForExistence(timeout: 5))
+        XCTAssertFalse(launchNavigation.isEnabled, "Planning is not complete in this disposable adapter")
+        XCTAssertFalse(app.buttons["回到导航"].exists)
     }
 
     func testIndependentCompactControlsExpandWithoutEndingTrip() {
@@ -410,20 +428,25 @@ final class AppPagesUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "palette.mode").firstMatch.exists)
         recordScreen("round-screen-unified-workspace", app: app)
         app.buttons["device.adjustments.open"].tap()
-        XCTAssertTrue(app.switches["display.brightness.auto"].waitForExistence(timeout: 5))
+        reveal(app.switches["display.brightness.auto"], app: app)
         XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "display.rotation").firstMatch.exists)
         recordScreen("round-screen-direction-brightness", app: app)
         goBack(app)
         app.buttons["device.elements.open"].tap()
         XCTAssertTrue(app.switches["路程进度环"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.switches["显示地图"].exists)
+        reveal(app.switches["显示地图"], app: app)
         recordScreen("round-screen-navigation-elements", app: app)
         goBack(app)
         reveal(app.buttons["device.music.open"], app: app)
         app.buttons["device.music.open"].tap()
-        XCTAssertTrue(app.switches["media.buttons.swap"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.switches["逐句歌词"].exists)
+        let mediaRefresh = app.buttons["media.metadata.refresh"]
+        reveal(mediaRefresh, app: app)
+        XCTAssertTrue(mediaRefresh.isEnabled)
+        mediaRefresh.tap()
+        XCTAssertTrue(app.staticTexts["测试歌曲信息恢复请求：1"].waitForExistence(timeout: 5))
         recordScreen("round-screen-music-buttons", app: app)
+        reveal(app.switches["media.buttons.swap"], app: app)
+        reveal(app.switches["逐句歌词"], app: app)
         goBack(app)
         reveal(app.buttons["device.refresh.open"], app: app)
         app.buttons["device.refresh.open"].tap()
@@ -438,7 +461,7 @@ final class AppPagesUITests: XCTestCase {
         let app = launch("page-settings-top")
         XCTAssertTrue(app.navigationBars["设置"].waitForExistence(timeout: 5))
         for identifier in ["settings.voice", "settings.offline", "settings.maps", "settings.appearance", "settings.diagnostics"] {
-            XCTAssertTrue(app.buttons[identifier].exists)
+            reveal(app.buttons[identifier], app: app)
         }
         XCTAssertFalse(app.buttons["device.elements.open"].exists)
         recordScreen("general-settings-root", app: app)
@@ -446,8 +469,10 @@ final class AppPagesUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "device.appearance").firstMatch.waitForExistence(timeout: 5))
         recordScreen("general-settings-appearance", app: app)
         goBack(app)
+        app.swipeDown()
+        reveal(app.buttons["settings.voice"], app: app)
         app.buttons["settings.voice"].tap()
-        XCTAssertTrue(app.sliders["audio.navigation.volume"].waitForExistence(timeout: 5))
+        reveal(app.sliders["audio.navigation.volume"], app: app)
         recordScreen("general-settings-voice", app: app)
         goBack(app)
         app.buttons["settings.offline"].tap()

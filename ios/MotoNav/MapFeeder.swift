@@ -3,6 +3,9 @@ import Combine
 #if canImport(UIKit)
 import UIKit
 #endif
+#if canImport(Network)
+import Network
+#endif
 
 /// 版本：跟随 App 版本（见 Config.swift，iOS v0.2 新增；和安卓版 MapFeeder.kt 一样）
 ///
@@ -69,6 +72,14 @@ final class MapFeeder: ObservableObject {
     private var preparationOnly = false
     private var foregroundServiceRetryAt = Date.distantPast
     private var memoryWarningObserver: NSObjectProtocol?
+    private var appActiveObserver: NSObjectProtocol?
+    #if canImport(Network)
+    private var recoveryNetworkMonitor: NWPathMonitor?
+    private var recoveryNetworkGeneration = 0
+    private var recoveryPathAvailable: Bool?
+    private var recoveryPathKind = 0
+    private let recoveryNetworkQueue = DispatchQueue(label: "motonav.map.recovery", qos: .utility)
+    #endif
     private var readinessState = MapReadinessState()
 
     private let worker = DispatchQueue(label: "motonav.map", qos: .userInitiated)
@@ -88,8 +99,10 @@ final class MapFeeder: ObservableObject {
     private var lastFetchFail = Date.distantPast
     private var nextFetchRetryAt = Date.distantPast
     private var fetchFailures = 0
+    private var lastFetchFailureCategory: MapFailurePolicy.Category?
     private var mapSessionActive = false
     private var lastManualRefreshAt = Date.distantPast
+    private var currentRefreshBoundary: Date?
     private var lastBuildingTry = Date.distantPast
     private var chunkId = 0
     private var nextChunkId = 0
@@ -179,6 +192,66 @@ final class MapFeeder: ObservableObject {
         preparationRecovery.observeSaveState { [weak self] value in self?.preparationSaveState = value }
         preparationRecovery.loadAsync { [weak self] value in self?.recoverablePreparation = value }
     }
+    deinit {
+        if let observer = memoryWarningObserver { NotificationCenter.default.removeObserver(observer) }
+        if let observer = appActiveObserver { NotificationCenter.default.removeObserver(observer) }
+        #if canImport(Network)
+        recoveryNetworkMonitor?.cancel()
+        #endif
+    }
+    private func startAutomaticRecovery() {
+        // Injected packet builders supply deterministic service boundaries in replays.
+        guard buildPacket == nil else { return }
+        #if canImport(UIKit)
+        if appActiveObserver == nil {
+            appActiveObserver = NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification,
+                object: nil, queue: .main) { [weak self] _ in self?.recoverCurrentMapAfterEnvironmentChange() }
+        }
+        #endif
+        #if canImport(Network)
+        guard recoveryNetworkMonitor == nil else { return }
+        recoveryNetworkGeneration += 1
+        let generation = recoveryNetworkGeneration, monitor = NWPathMonitor()
+        recoveryNetworkMonitor = monitor
+        monitor.pathUpdateHandler = { [weak self] path in
+            let available = path.status == .satisfied
+            let kind = path.usesInterfaceType(.wifi) ? 1 : (path.usesInterfaceType(.cellular) ? 2 : 0)
+            DispatchQueue.main.async {
+                guard let self = self, self.mapSessionActive,
+                      generation == self.recoveryNetworkGeneration else { return }
+                let restored = available && (self.recoveryPathAvailable != true || self.recoveryPathKind != kind)
+                self.recoveryPathAvailable = available; self.recoveryPathKind = kind
+                if restored { self.recoverCurrentMapAfterEnvironmentChange() }
+            }
+        }
+        monitor.start(queue: recoveryNetworkQueue)
+        #endif
+    }
+    private func stopAutomaticRecovery() {
+        if let observer = appActiveObserver { NotificationCenter.default.removeObserver(observer); appActiveObserver = nil }
+        #if canImport(Network)
+        recoveryNetworkGeneration += 1
+        recoveryNetworkMonitor?.cancel(); recoveryNetworkMonitor = nil
+        recoveryPathAvailable = nil; recoveryPathKind = 0
+        #endif
+    }
+    /// Network restoration and foreground entry wake the same bounded controller;
+    /// neither event changes the position, bypasses a service limit, or drops roads.
+    func recoverCurrentMapAfterEnvironmentChange() {
+        guard mapSessionActive else { return }
+        recoverStalledPreparation()
+        if !memoryPaused, !configurationPaused,
+           (lastFetchFailureCategory == .network || lastFetchFailureCategory == .timeout) {
+            nextFetchRetryAt = max(now(), networkServiceDeadline)
+        }
+        retryPendingTransfers()
+    }
+    private func recoverStalledPreparation() {
+        guard fetching, now().timeIntervalSince(fetchStartedAt) >= (satMode ? 50 : 120) else { return }
+        workToken.cancel(); requestSerial += 1; fetching = false; fetchingCenter = nil; fetchingBaseReady = false
+        MapPipelineTrace.event("map-preparation-timeout", ["serial": requestSerial])
+        recordFetchFailure(MapServiceError.timeout)
+    }
     func pauseForMemoryPressure() {
         memoryPaused = true
         stagedChunk = nil
@@ -216,14 +289,17 @@ final class MapFeeder: ObservableObject {
     /// Preserve prepared offline packets when navigation starts.
     func onNaviStart() {
         mapSessionActive = true
+        startAutomaticRecovery()
         currentMapMessage = ""
-        nextFetchRetryAt = .distantPast; fetchFailures = 0
+        nextFetchRetryAt = .distantPast; fetchFailures = 0; lastFetchFailureCategory = nil
         routeKey = ""
         routeRevision = 0
         if chunkBytes != nil && !chunkAcked { sendChunk() }
     }
     func onNaviEnd() {
         mapSessionActive = false
+        stopAutomaticRecovery()
+        currentRefreshBoundary = nil
         currentMapMessage = ""
         stagedChunk = nil
         deferredRoofs = nil; upgradeBase = nil
@@ -245,7 +321,8 @@ final class MapFeeder: ObservableObject {
         workToken.cancel(); requestSerial += 1; fetching = false
         haveChunk = false; chunkBytes = nil; chunkAcked = false; confirmedCenter = nil; chunkGeneratedAt = nil
         wireSerial += 1; BleLink.shared.cancelMapBulk(); lastFetchFail = .distantPast
-        nextFetchRetryAt = .distantPast; fetchFailures = 0
+        nextFetchRetryAt = .distantPast; fetchFailures = 0; lastFetchFailureCategory = nil
+        currentRefreshBoundary = nil
         readinessState.reset(); offlineProgress = .none; publishReadiness()
         closeOfflinePreparation(); offlineMaps = nil; offlineKey = ""; routeProgress = -1
         if preparedCoords.count >= 2 { restartPreparedRoute() }
@@ -363,13 +440,14 @@ final class MapFeeder: ObservableObject {
         }
         guard now().timeIntervalSince(lastManualRefreshAt) >= 2 else { return }
         lastManualRefreshAt = now()
+        currentRefreshBoundary = lastManualRefreshAt
         memoryPaused = false; configurationPaused = false
         offlineMaps?.resumeAfterStorageChange()
         workToken.cancel(); requestSerial += 1; fetching = false; fetchingCenter = nil
         fetchingBaseReady = false; pendingPreparedNode = nil; stagedChunk = nil
         invalidateCacheSelection(); deliveryPolicySerial += 1; roofPolicyInFlight = false
         deferredRoofs = nil; upgradeBase = nil
-        nextFetchRetryAt = .distantPast; fetchFailures = 0; lastFetchFail = .distantPast
+        nextFetchRetryAt = .distantPast; fetchFailures = 0; lastFetchFail = .distantPast; lastFetchFailureCategory = nil
         readinessState.cancelPreparation()
         if currentPacketCoversPose, chunkBytes != nil { restartChunkEncoding() }
         else { cancelCurrentMapTransfer() }
@@ -600,6 +678,7 @@ final class MapFeeder: ObservableObject {
     }
     private func updateCurrentMap(force: Bool = false) {
         guard let f = frame, let p = pose else { return }
+        recoverStalledPreparation()
         let x = p.x, y = p.y, bearing = p.bearing, kmh = p.kmh
         if !enabled { return }
         if memoryPaused || offlineMaps?.isMemoryPaused == true { status = "内存紧张，保留已有地图；可在地图维护中继续"; return }
@@ -655,7 +734,7 @@ final class MapFeeder: ObservableObject {
         // A long preparation budget at high speed can exceed one block's extent.
         // Require useful forward progress before rebuilding the same cruise view.
         let cruiseAdvanced = hypot(target.x - nextCx, target.y - nextCy) >= 200
-        let needsMap = force || !haveChunk || distance > refresh || needsCoverage || changedNode ||
+        let needsMap = force || currentRefreshBoundary != nil || !haveChunk || distance > refresh || needsCoverage || changedNode ||
             (prepareEarly && (node == nil ? cruiseAdvanced : futureChanged)) || retryBuildings
         if needsMap, !satMode {
             requestCachedMap(f, node: target, allowCovering: !confirmedCovered)
@@ -663,7 +742,7 @@ final class MapFeeder: ObservableObject {
         if !fetching && stagedChunk == nil && needsMap && now() >= nextFetchRetryAt {
             // Cruise has no route node, but its generated packet still needs an exact,
             // quantized cache identity so it can be reused after a weak-network gap.
-            fetchChunk(f, target.x, target.y, node: satMode ? nil : target)
+            fetchChunk(f, target.x, target.y, node: satMode ? nil : target, forceRefresh: force)
         }
         tryUpgradeBuildings()
         checkPendingPreparedMap()
@@ -877,7 +956,8 @@ final class MapFeeder: ObservableObject {
         else { installChunk(next) }
     }
 
-    private func fetchChunk(_ f: MapGeo.Frame, _ cx: Double, _ cy: Double, node: RouteMapPlan.Node? = nil) {
+    private func fetchChunk(_ f: MapGeo.Frame, _ cx: Double, _ cy: Double,
+                            node: RouteMapPlan.Node? = nil, forceRefresh: Bool = false) {
         guard !memoryPaused, offlineMaps?.isMemoryPaused != true else { return }
         fetching = true; status = "正在准备附近地图…"; requestSerial += 1
         readinessState.beginPreparation(); publishReadiness()
@@ -888,6 +968,9 @@ final class MapFeeder: ObservableObject {
         let src = Settings.shared.mapSource, sat = satMode, buildings = buildingMode, style = Settings.shared.theme
         let rasterInfo = style == 0 ? "高德原版完整细节，2 米/像素" : (style == 5 ? "黑白完整道路网，2 米/像素" : "高德无字底图，2 米/像素")
         let maps = offlineMaps
+        let requestedRefreshBoundary = currentRefreshBoundary
+        let refreshBoundary = requestedRefreshBoundary ?? now()
+        let mustRefresh = forceRefresh || requestedRefreshBoundary != nil
         let foreground = UIApplication.shared.applicationState == .active
         if buildings { lastBuildingTry = now() }
         worker.async {
@@ -897,17 +980,18 @@ final class MapFeeder: ObservableObject {
                 self.cache.lookup(frame: f, source: src, buildings: buildings, node: $0, style: style)
             }
             if let cached = routeCached ?? localCached, !token.isCancelled {
-                let cacheCompletesRequest = routeCached != nil || !cached.isStale
+                let cacheCompletesRequest = !mustRefresh && (routeCached != nil || !cached.isStale)
                 DispatchQueue.main.async {
                     guard serial == self.requestSerial, !token.isCancelled else { return }
                     defer { self.checkPendingPreparedMap() }
                     self.acceptChunk(cached.data, cx: cx, cy: cy, sat: false,
                         type: MapStylePolicy.usesVector(style) ? Self.TYPE_CHUNK : Self.TYPE_RASTER,
-                        info: cached.isStale ? "沿线旧包可用，后台更新中" : "沿线离线包", src: src,
+                        info: !cacheCompletesRequest ? "已缓存路网可用，后台更新中" : "沿线离线包", src: src,
                         generatedAt: cached.generatedAt)
                     self.fetchingBaseReady = true
                     if cacheCompletesRequest {
                         self.fetching = false; self.fetchFailures = 0; self.nextFetchRetryAt = .distantPast
+                        self.lastFetchFailureCategory = nil
                         self.readinessState.finishPreparation()
                         MapPipelineTrace.event("fetch-complete", ["serial": serial, "bytes": cached.data.count])
                     }
@@ -932,6 +1016,7 @@ final class MapFeeder: ObservableObject {
                 if token.isCancelled { throw MapProcessingError.cancelled }
                 if !MapStylePolicy.usesVector(style), let pause = DispatchQueue.main.sync(execute: { self.networkPauseError() }) { throw pause }
                 if let builder = self.buildPacket {
+                    if let pause = DispatchQueue.main.sync(execute: { self.networkPauseError() }) { throw pause }
                     bytes = try builder(f, node ?? .init(x: cx, y: cy, distance: 0), sat, buildings, style, token)
                     type = MapStylePolicy.usesVector(style) ? Self.TYPE_CHUNK : Self.TYPE_RASTER
                     gotSat = sat; info = "当前位置路网"
@@ -942,7 +1027,8 @@ final class MapFeeder: ObservableObject {
                     let result = try GtaVectorMaps.build(f, cx: cx, cy: cy, shouldCancel: { token.isCancelled },
                         beforeDownload: {
                             if let pause = DispatchQueue.main.sync(execute: { self.networkPauseError() }) { throw pause }
-                        }, includeCoastAreas: MapStylePolicy.usesAreaDetails(style))
+                        }, includeCoastAreas: MapStylePolicy.usesAreaDetails(style),
+                        forceRefresh: mustRefresh, refreshAfter: refreshBoundary)
                     bytes = result.bytes; type = Self.TYPE_CHUNK
                     info = "\(Settings.themeName(style))矢量路网，\(result.tiles) 瓦片"
                 } else if src == Self.SRC_AMAP {
@@ -984,35 +1070,39 @@ final class MapFeeder: ObservableObject {
                 self.fetching = false
                 if let node = savedNode, let maps = maps, self.offlineMaps === maps { maps.noteCachedPacket(node) }
                 guard let packet = bytes else {
-                    let decision = MapFailurePolicy.classify(failure ?? MapServiceError.invalidData("未取得地图"))
-                    let errorText = decision.message
-                    switch decision.action {
-                    case .pauseMemory: self.pauseForMemoryPressure(); return
-                    case .pauseConfiguration: self.configurationPaused = true
-                    case .cooldown(let seconds):
-                        let saved = self.networkServiceDeadline
-                        self.foregroundServiceRetryAt = saved > self.now() ? saved : self.now().addingTimeInterval(seconds)
-                    case .cancel: self.readinessState.cancelPreparation(); self.publishReadiness(); return
-                    case .pauseStorage, .retryBlock: break
-                    }
-                    self.lastFetchFail = self.now()
-                    self.fetchFailures = min(5, self.fetchFailures + 1)
-                    let delay = min(30, 3 * pow(2, Double(self.fetchFailures - 1)))
-                    self.nextFetchRetryAt = max(self.lastFetchFail.addingTimeInterval(delay), self.networkServiceDeadline)
-                    self.status = "地图准备失败，保留已有地图：\(errorText)"
+                    self.recordFetchFailure(failure ?? MapServiceError.invalidData("未取得地图"))
                     MapPipelineTrace.event("fetch-failed", ["serial": serial])
-                    self.readinessState.failPreparation(errorText.isEmpty ? "暂时无法取得地图" : errorText,
-                        retryAt: self.nextFetchRetryAt)
-                    self.publishReadiness(); return
+                    return
                 }
                 MapPipelineTrace.event("fetch-complete", ["serial": serial, "bytes": packet.count])
-                self.fetchFailures = 0; self.nextFetchRetryAt = .distantPast
+                if self.currentRefreshBoundary == requestedRefreshBoundary { self.currentRefreshBoundary = nil }
+                self.fetchFailures = 0; self.nextFetchRetryAt = .distantPast; self.lastFetchFailureCategory = nil
                 self.lastBuildSeconds = min(60, max(0.1, self.now().timeIntervalSince(self.fetchStartedAt)))
                 self.readinessState.finishPreparation()
                 self.acceptChunk(packet, cx: cx, cy: cy, sat: gotSat, type: type, info: info, src: src, generatedAt: generatedAt)
                 self.publishReadiness()
             }
         }
+    }
+    private func recordFetchFailure(_ error: Error) {
+        let decision = MapFailurePolicy.classify(error)
+        lastFetchFailureCategory = decision.category
+        switch decision.action {
+        case .pauseMemory: pauseForMemoryPressure(); return
+        case .pauseConfiguration: configurationPaused = true
+        case .cooldown(let seconds):
+            let saved = networkServiceDeadline
+            foregroundServiceRetryAt = saved > now() ? saved : now().addingTimeInterval(seconds)
+        case .cancel: readinessState.cancelPreparation(); publishReadiness(); return
+        case .pauseStorage, .retryBlock: break
+        }
+        lastFetchFail = now(); fetchFailures = min(5, fetchFailures + 1)
+        let delay = min(30, 3 * pow(2, Double(fetchFailures - 1)))
+        nextFetchRetryAt = max(lastFetchFail.addingTimeInterval(delay), networkServiceDeadline)
+        status = "地图准备失败，保留已有地图：\(decision.message)"
+        readinessState.failPreparation(decision.message.isEmpty ? "暂时无法取得地图" : decision.message,
+            retryAt: nextFetchRetryAt)
+        publishReadiness()
     }
 
     private func sendChunk() {
@@ -1147,6 +1237,7 @@ final class MapFeeder: ObservableObject {
         }
         publishReadiness()
         sendChunk(); sendRoute(); sendGhost()
+        retryPendingTransfers()
     }
 
     private func checkResend() {
@@ -1159,6 +1250,7 @@ final class MapFeeder: ObservableObject {
     }
     /// Also called by the BLE heartbeat while simulation/location is paused.
     func retryPendingTransfers() {
+        recoverStalledPreparation()
         // The BLE heartbeat can recover a failed build while GPS briefly has no
         // new callback. Never invent a new fix or fetch against an expired pose.
         if mapSessionActive, hasFreshPose { updateCurrentMap() }

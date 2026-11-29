@@ -53,9 +53,17 @@ final class MusicBridge {
     }
     func lyricsReply(_ enabled: Bool) { lyricsSync.acknowledge(enabled); syncLyrics() }
     func authorize() {
+        if Settings.shared.musicHID { recoverMetadata(); return }
         MPMediaLibrary.requestAuthorization { _ in
             DispatchQueue.main.async { self.refresh(force: true) }
         }
+    }
+    /// Re-read the active player's AMS metadata without changing playback,
+    /// media mode, Bluetooth pairing or Apple Music permissions.
+    func recoverMetadata() {
+        syncConnection()
+        if Settings.shared.musicHID && BleLink.shared.isReady { BleLink.shared.sendOnce("#AMS?") }
+        refresh(force: true)
     }
     func refresh(force: Bool = false) {
         if Settings.shared.musicHID {

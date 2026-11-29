@@ -303,7 +303,9 @@ final class RouteOfflineMaps {
     }
     private func startTimer() {
         guard timer == nil, started, !token.isCancelled, !storageBlocked, !memoryBlocked, !configurationBlocked else { return }
-        timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.pump() }
+        let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in self?.pump() }
+        self.timer = timer
+        RunLoop.main.add(timer, forMode: .common)
     }
     func resumeAfterStorageChange() {
         guard !token.isCancelled else { return }
@@ -403,7 +405,7 @@ final class RouteOfflineMaps {
                     packet = try GtaVectorMaps.build(self.frame, cx: node.x, cy: node.y,
                         shouldCancel: { self.token.isCancelled || currentWindow.isCancelled || job.isCancelled },
                         includeCoastAreas: MapStylePolicy.usesAreaDetails(self.style),
-                        forceRefresh: refresh, refreshAfter: self.refreshStartedAt).bytes
+                        forceRefresh: refresh, refreshAfter: self.refreshStartedAt, priority: .prefetch).bytes
                 } else if self.source == MapFeeder.SRC_AMAP {
                     packet = try AmapSdkRaster.build(self.frame, cx: node.x, cy: node.y, includeBuildings: includeBuildings,
                         shouldCancel: { self.token.isCancelled || currentWindow.isCancelled || job.isCancelled }, onBaseReady: { base in
@@ -494,7 +496,6 @@ final class RouteOfflineMaps {
     }
     private static func isCancellation(_ error: Error) -> Bool {
         if case MapProcessingError.cancelled = error { return true }
-        let value = error as NSError
-        return value.domain == NSURLErrorDomain && value.code == NSURLErrorCancelled
+        return MapFailurePolicy.classify(error).category == .cancelled
     }
 }

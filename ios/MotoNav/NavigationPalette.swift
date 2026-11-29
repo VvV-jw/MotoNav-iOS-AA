@@ -13,7 +13,7 @@ enum NavigationPalette {
         switch Settings.shared.theme {
         case MapStylePolicy.gta5: return AppPalette.adaptive(0x786700, 0xD6C74A)
         case MapStylePolicy.coast: return AppPalette.adaptive(0x006CAA, 0x48C8FF)
-        case MapStylePolicy.gta6: return AppPalette.adaptive(0xA43A67, 0xFD7EA9)
+        case MapStylePolicy.gta6: return AppPalette.accent
         default: return AppPalette.accent
         }
     }

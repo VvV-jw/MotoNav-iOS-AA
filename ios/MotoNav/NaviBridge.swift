@@ -61,6 +61,7 @@ final class NaviBridge: NSObject, ObservableObject {
         let label: String
         let timeS: Int, length: Int, lights: Int, toll: Int
         let coords: [CLLocationCoordinate2D]
+        let geometryID = UUID()
     }
     @Published var routeOptions: [RouteOption] = []
     @Published var selectedRouteID = -1
@@ -405,6 +406,7 @@ final class NaviBridge: NSObject, ObservableObject {
     // 车道、路况、GPS、更快路线
     private var lastLaneMsg = ""
     private var lastLaneSource: (back: String, select: String)?
+    private var lastLaneSentAt = Date.distantPast
     private var lastTrafficMsg = ""
     private var lastTrafficAt = Date.distantPast
     private var gpsWeakSent = false
@@ -941,6 +943,13 @@ final class NaviBridge: NSObject, ObservableObject {
         }
         if el >= NaviBridge.MAX_PREDICT { pushLight(-1) }
         trackCamera()
+        // The display expires lane advice independently of position updates.
+        // Repeat only while the SDK's current lane row is still visible.
+        if navigating, !rerouting, lastLaneSource != nil, lastLaneMsg != LaneGuidance.clear,
+           Date().timeIntervalSince(lastLaneSentAt) >= 2 {
+            lastLaneSentAt = Date()
+            BleLink.shared.send(lastLaneMsg)
+        }
         if Date().timeIntervalSince(lastTrafficAt) > 60 { pushTraffic(nil) }
     }
 
@@ -1178,11 +1187,16 @@ final class NaviBridge: NSObject, ObservableObject {
         lastLaneSource = (back, select)
         let row = LaneGuidance.encode(background: back, selected: select, blankUnsupported: BleLink.shared.laneBlankSupported)
         laneRaw = row.diagnostic
-        if row.packet != lastLaneMsg { lastLaneMsg = row.packet; BleLink.shared.send(row.packet) }
+        if row.packet != lastLaneMsg {
+            lastLaneMsg = row.packet
+            lastLaneSentAt = Date()
+            BleLink.shared.send(row.packet)
+        }
     }
 
     private func clearLanes(_ reason: String) {
         lastLaneSource = nil
+        lastLaneSentAt = .distantPast
         laneRaw = reason
         if lastLaneMsg != LaneGuidance.clear { lastLaneMsg = LaneGuidance.clear; BleLink.shared.send(LaneGuidance.clear) }
     }

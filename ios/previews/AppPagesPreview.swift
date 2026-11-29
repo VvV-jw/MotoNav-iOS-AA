@@ -118,7 +118,9 @@ enum AppPageScenario {
         if scene.contains("style-coast") { Settings.shared.theme = 13 }
         else if scene.contains("style-gta6") { Settings.shared.theme = 14 }
         else if scene.contains("gta") { Settings.shared.theme = 2 }
-        if baseScene == "page-home-search-flow" { Settings.shared.amapKey = "UI_TEST_ONLY" }
+        if ["page-home-search-flow", "page-home-map-point-test"].contains(baseScene) {
+            Settings.shared.amapKey = "UI_TEST_ONLY"
+        }
         if scene.contains("home-bottom") {
             History.shared.add(.init(name: "测试目的地", address: "合成样本，不含个人位置", lat:30, lng:120))
             Favorites.shared.add(.init(name: "测试常用地点", address: "合成样本", lat:30.01, lng:120.02))
@@ -220,17 +222,19 @@ struct AppPagesScene: View {
             } else if scene.hasPrefix("page-vias-editor") {
                 ViaDraftPreviewHarness()
             } else if scene.hasPrefix("page-maintenance") {
-                NavigationView { ScrollView { VStack(alignment:.leading,spacing:16) {
+                NavigationView { Form {
+                    Section {
+                        Text("控件回调：继续 \(map.continueCount) · 放弃 \(map.discardCount)")
+                            .font(.caption2).foregroundColor(ContentView.sub).accessibilityIdentifier("preview-action-counts")
+                    }
                     MapCacheManagementView()
-                    Text("控件回调：继续 \(map.continueCount) · 放弃 \(map.discardCount)")
-                        .font(.caption2).foregroundColor(ContentView.sub).accessibilityIdentifier("preview-action-counts")
-                }.padding(16) }.background(ContentView.bg).navigationTitle("离线地图维护") }
+                }.appListSurface().navigationTitle("离线地图维护") }
             } else if scene.hasPrefix("page-diagnostics") {
-                NavigationView { ScrollView { VStack(alignment:.leading,spacing:16) {
+                NavigationView { Form {
                     if scene.contains("sample") {
-                        CardView { Text("电脑合成记录 · 仅展示汇总布局").foregroundColor(.yellow).font(.caption); PipelineSummaryView(summary:AppPageScenario.sampleSummary) }
+                        Section("电脑合成记录") { PipelineSummaryView(summary:AppPageScenario.sampleSummary) }
                     } else { PerformanceRecordingView() }
-                }.padding(16) }.background(ContentView.bg).navigationTitle("性能诊断") }
+                }.appListSurface().navigationTitle("性能诊断") }
             } else if scene.hasPrefix("page-planner-drive") {
                 ContentView(previewPage:0,previewDestination:.init(name:"测试目的地",address:"合成路线样本",lat:30.01,lng:120.02),previewTravelMode:2)
             } else if scene.hasPrefix("page-planner-") { IndependentPlannerView(mode:scene.contains("bicycle") ? .bicycle : .motorcycle) }

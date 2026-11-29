@@ -79,39 +79,89 @@ struct ViaDraftEditor: View {
     let limit: Int
     let onApply: ([JourneyPoint]) -> Void
     let onCancel: () -> Void
-    @State private var draft: JourneyDraft<JourneyPoint>
+    @State private var draft: JourneyDraft<DraftPoint>
     @State private var picking = false
     @Environment(\.dismiss) private var dismiss
     init(points: [JourneyPoint], limit: Int, onApply: @escaping ([JourneyPoint]) -> Void, onCancel: @escaping () -> Void = {}) {
         self.limit = limit; self.onApply = onApply; self.onCancel = onCancel
-        _draft = State(initialValue: JourneyDraft(points))
+        _draft = State(initialValue: JourneyDraft(points.map { DraftPoint(point: $0) }))
     }
     var body: some View {
-        NavigationView {
+        AppNavigationContainer {
             List {
-                Text("按顺序经过；编辑只保存为草稿。点应用后统一规划一次。最多\(limit)个途经点。")
-                    .font(.caption).foregroundColor(AppPalette.secondary)
-                ForEach(draft.points.indices, id: \.self) { index in
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("\(index + 1). \(draft.points[index].name)")
-                        HStack {
-                            Button("上移") { draft.move(index, by: -1) }.disabled(index == 0).accessibilityIdentifier("vias.up.\(index)")
-                            Button("下移") { draft.move(index, by: 1) }.disabled(index + 1 == draft.points.count).accessibilityIdentifier("vias.down.\(index)")
-                            Spacer()
-                            Button("删除", role: .destructive) { draft.remove(index) }.accessibilityIdentifier("vias.delete.\(index)")
-                        }.buttonStyle(AppListActionStyle())
-                    }.listRowBackground(AppPalette.surface)
+                Section {
+                    ForEach(draft.points) { row in
+                        let index = draft.points.firstIndex { $0.id == row.id } ?? 0
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text("\(index + 1). \(row.point.name)")
+                                .font(.body.weight(.medium))
+                            HStack(spacing: 20) {
+                                Button {
+                                    move(row.id, by: -1)
+                                } label: {
+                                    Image(systemName: "arrow.up").frame(minWidth: 44, minHeight: 44)
+                                }
+                                .accessibilityLabel("上移")
+                                .disabled(index == 0).accessibilityIdentifier("vias.up.\(index)")
+                                Button {
+                                    move(row.id, by: 1)
+                                } label: {
+                                    Image(systemName: "arrow.down").frame(minWidth: 44, minHeight: 44)
+                                }
+                                .accessibilityLabel("下移")
+                                .disabled(index + 1 == draft.points.count).accessibilityIdentifier("vias.down.\(index)")
+                                Spacer()
+                                Button(role: .destructive) {
+                                    remove(row.id)
+                                } label: {
+                                    Image(systemName: "trash").frame(minWidth: 44, minHeight: 44)
+                                }
+                                .accessibilityLabel("删除")
+                                .accessibilityIdentifier("vias.delete.\(index)")
+                            }
+                            .buttonStyle(.borderless)
+                        }
+                        .padding(.vertical, 4)
+                        .listRowBackground(AppPalette.surface)
+                    }
+                    Button {
+                        picking = true
+                    } label: {
+                        Label("添加途经点", systemImage: "plus")
+                    }
+                    .disabled(draft.points.count >= limit)
+                } header: {
+                    Text("途经点 \(draft.points.count) / \(limit)")
+                } footer: {
+                    Text("按顺序经过，应用后重新规划。")
                 }
-                Button("添加途经点") { picking = true }.disabled(draft.points.count >= limit)
-            }.appListSurface().navigationTitle("编辑途经点").accessibilityIdentifier("vias.editor")
+            }
+            .listStyle(.insetGrouped).appListSurface()
+            .navigationTitle("编辑途经点").navigationBarTitleDisplayMode(.inline)
+            .accessibilityIdentifier("vias.editor")
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button("取消") { draft.cancel(); onCancel(); dismiss() }.accessibilityIdentifier("vias.cancel") }
-                    ToolbarItem(placement: .confirmationAction) { Button("应用并规划") { onApply(draft.points); dismiss() }.accessibilityIdentifier("vias.apply") }
+                    ToolbarItem(placement: .confirmationAction) { Button("应用并规划") { onApply(draft.points.map(\.point)); dismiss() }.accessibilityIdentifier("vias.apply") }
                 }
         }.appScreen()
             .sheet(isPresented: $picking) {
-                PlacePickerView(title: "选择途经点") { point in draft.append(.init(name: point.name, lat: point.lat, lng: point.lng), limit: limit) }
+                PlacePickerView(title: "选择途经点") { point in
+                    draft.append(DraftPoint(point: .init(name: point.name, lat: point.lat, lng: point.lng)), limit: limit)
+                }
             }
+    }
+
+    private struct DraftPoint: Identifiable {
+        let id = UUID()
+        let point: JourneyPoint
+    }
+    private func move(_ id: UUID, by delta: Int) {
+        guard let index = draft.points.firstIndex(where: { $0.id == id }) else { return }
+        draft.move(index, by: delta)
+    }
+    private func remove(_ id: UUID) {
+        guard let index = draft.points.firstIndex(where: { $0.id == id }) else { return }
+        draft.remove(index)
     }
 }
 
@@ -126,12 +176,17 @@ struct SaveJourneyButton: View {
     @State private var savingJourney: SavedJourney?
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Button("收藏整条行程") {
+            Button {
                 name = destination.name
                 savingJourney = SavedJourney(name: name, mode: mode, destination: destination, vias: vias, avoidHighway: avoidHighway)
                 naming = true
-            }.buttonStyle(AppListActionStyle())
-            if !library.message.isEmpty { Text(library.message).font(.caption2).foregroundColor(AppPalette.warning) }
+            } label: {
+                Label("收藏整条行程", systemImage: "bookmark")
+            }
+            .buttonStyle(AppListActionStyle())
+            if !library.message.isEmpty {
+                Text(library.message).font(.footnote).foregroundStyle(AppPalette.secondary)
+            }
         }.sheet(isPresented: $naming) {
             JourneyNameSheet(title: "收藏行程", initialName: name) { value in
                 guard var snapshot = savingJourney else { return false }
@@ -152,13 +207,21 @@ struct JourneyNameSheet: View {
         self.title = title; self.save = save; _name = State(initialValue: initialName)
     }
     var body: some View {
-        NavigationView {
+        AppNavigationContainer {
             Form {
-                TextField("行程名称（最多80字）", text: $name)
-                Text(library.message).font(.caption).foregroundColor(AppPalette.warning)
-                Text("仅保存目的地、途经点顺序、出行方式和路线偏好；使用时从新的当前位置重新规划。")
-                    .font(.caption).foregroundColor(AppPalette.secondary)
-            }.appListSurface().navigationTitle(title).toolbar {
+                Section {
+                    TextField("行程名称（最多80字）", text: $name)
+                } header: {
+                    Text("行程名称")
+                } footer: {
+                    Text("下次使用时，从当前位置重新规划。")
+                }
+                if !library.message.isEmpty {
+                    Section {
+                        Text(library.message).font(.footnote).foregroundStyle(AppPalette.secondary)
+                    }
+                }
+            }.appListSurface().navigationTitle(title).navigationBarTitleDisplayMode(.inline).toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) { Button("保存") { if save(name) { dismiss() } } }
             }
@@ -174,30 +237,85 @@ struct JourneyListView: View {
     @State private var showCruiseNavigationAlert = false
     @Environment(\.dismiss) private var dismiss
     var body: some View {
-        NavigationView {
+        AppNavigationContainer {
             List {
-                if library.entries.isEmpty { Text("在路线方案下收藏整条行程，即可在这里使用。") }
-                if !library.message.isEmpty { Text(library.message).font(.caption).foregroundColor(AppPalette.warning) }
-                ForEach(library.entries) { journey in
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(journey.name).font(.headline)
-                        Text("\(journey.mode.title) · \(journey.destination.name) · \(journey.vias.count)个途经点\(journey.avoidHighway ? " · 不走高速" : "")").font(.caption)
-                        if !journey.vias.isEmpty { Text(journey.vias.map(\.name).joined(separator: " → ")).font(.caption).foregroundColor(AppPalette.secondary) }
-                        HStack {
-                            Button("从当前位置规划") {
-                                guard !navi.cruising else { showCruiseNavigationAlert = true; return }
-                                Task { @MainActor in if await library.plan(journey) { onPlanned(journey); dismiss() } }
-                            }.disabled(library.busy && !navi.cruising)
-                            Spacer()
-                            Button("改名") { renaming = journey }.disabled(library.busy)
-                            Button("删除", role: .destructive) { library.remove(journey.id) }.disabled(library.busy)
-                        }.buttonStyle(AppListActionStyle())
-                    }.listRowBackground(AppPalette.surface)
+                if library.entries.isEmpty {
+                    Section {
+                        VStack(spacing: 12) {
+                            Image(systemName: "bookmark").font(.largeTitle).foregroundStyle(AppPalette.accent)
+                                .accessibilityHidden(true)
+                            Text("暂无常用行程").font(.title3.weight(.semibold))
+                            Text("在路线方案下收藏整条行程，即可在这里使用。")
+                                .font(.subheadline).foregroundStyle(AppPalette.secondary).multilineTextAlignment(.center)
+                        }
+                        .frame(maxWidth: .infinity).padding(.vertical, 30)
+                    }
+                    .listRowBackground(Color.clear)
                 }
-            }.appListSurface().navigationTitle("常用行程").accessibilityIdentifier("journeys.list").toolbar { ToolbarItem(placement: .cancellationAction) { Button("返回") { dismiss() } } }
+                if !library.message.isEmpty {
+                    Section {
+                        Text(library.message).font(.footnote).foregroundStyle(AppPalette.secondary)
+                    }
+                }
+                ForEach(library.entries) { journey in
+                    JourneyListRow(journey: journey, busy: library.busy,
+                        canPlan: !(library.busy && !navi.cruising),
+                        plan: {
+                            guard !navi.cruising else { showCruiseNavigationAlert = true; return }
+                            Task { @MainActor in if await library.plan(journey) { onPlanned(journey); dismiss() } }
+                        }, rename: { renaming = journey }, delete: { library.remove(journey.id) })
+                        .listRowBackground(AppPalette.surface)
+                }
+            }
+            .listStyle(.insetGrouped).appListSurface()
+            .navigationTitle("常用行程").navigationBarTitleDisplayMode(.inline)
+            .accessibilityIdentifier("journeys.list")
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("返回") { dismiss() } } }
         }.appScreen()
             .cruiseNavigationAlert(isPresented: $showCruiseNavigationAlert)
             .sheet(item: $renaming) { journey in JourneyNameSheet(title: "修改行程名称", initialName: journey.name) { library.rename(journey.id, $0) } }
             .onDisappear { library.cancelPlanning() }
+    }
+}
+
+private struct JourneyListRow: View {
+    let journey: SavedJourney
+    let busy: Bool
+    let canPlan: Bool
+    let plan: () -> Void
+    let rename: () -> Void
+    let delete: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(journey.name).font(.headline)
+            Label(journey.destination.name, systemImage: "mappin.and.ellipse")
+                .font(.subheadline).foregroundStyle(AppPalette.secondary)
+            Text("\(journey.mode.title) · \(journey.vias.count) 个途经点\(journey.avoidHighway ? " · 不走高速" : "")")
+                .font(.footnote).foregroundStyle(AppPalette.secondary)
+            if !journey.vias.isEmpty {
+                Text(journey.vias.map(\.name).joined(separator: " → "))
+                    .font(.footnote).foregroundStyle(AppPalette.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(spacing: 14) {
+                Button(action: plan) {
+                    Label("从当前位置规划", systemImage: "arrow.triangle.turn.up.right.diamond")
+                        .frame(minHeight: 44)
+                }
+                .disabled(!canPlan)
+                Spacer(minLength: 0)
+                Button(action: rename) {
+                    Image(systemName: "pencil").frame(minWidth: 44, minHeight: 44)
+                }
+                .accessibilityLabel("改名").disabled(busy)
+                Button(role: .destructive, action: delete) {
+                    Image(systemName: "trash").frame(minWidth: 44, minHeight: 44)
+                }
+                .accessibilityLabel("删除").disabled(busy)
+            }
+            .buttonStyle(.borderless)
+        }
+        .padding(.vertical, 6)
     }
 }
