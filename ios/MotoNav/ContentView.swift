@@ -73,18 +73,18 @@ struct ContentView: View {
             }
             TabView(selection: $page) {
                 mapHome
-                    .tabItem { Label("导航", systemImage: "location.north.line").accessibilityIdentifier("tab.map") }
-                    .tag(0).accessibilityIdentifier("tab.map")
+                    .tabItem { Label("导航", systemImage: "location.north.line") }
+                    .tag(0)
                 AppNavigationContainer {
                     DeviceDashboardView(ble: ble)
                 }
-                .tabItem { Label("圆屏", systemImage: "circle.circle").accessibilityIdentifier("tab.device") }
-                .tag(3).accessibilityIdentifier("tab.device")
+                .tabItem { Label("圆屏", systemImage: "circle.circle") }
+                .tag(3)
                 AppNavigationContainer {
                     settingsHome
                 }
-                .tabItem { Label("设置", systemImage: "gearshape").accessibilityIdentifier("tab.settings") }
-                .tag(4).accessibilityIdentifier("tab.settings")
+                .tabItem { Label("设置", systemImage: "gearshape") }
+                .tag(4)
             }
             .onChange(of: page) { _ in hideKeyboard() }
         }

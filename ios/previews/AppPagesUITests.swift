@@ -41,10 +41,10 @@ final class AppPagesUITests: XCTestCase {
         }
         XCTAssertTrue(swap.isEnabled && swap.isHittable)
         swap.tap()
-        XCTAssertEqual(swap.value as? String, "1")
+        assertValue("1", for: swap)
         XCTAssertTrue(app.staticTexts["按键已同步"].exists)
         swap.tap()
-        XCTAssertEqual(swap.value as? String, "0")
+        assertValue("0", for: swap)
         goBack(app)
         selectTab("设置", app: app)
         XCTAssertEqual(app.staticTexts["audio.navigation.volume.value"].label, "25%")
@@ -96,6 +96,16 @@ final class AppPagesUITests: XCTestCase {
         let back = app.navigationBars.buttons.element(boundBy: 0)
         XCTAssertTrue(back.waitForExistence(timeout: 5))
         back.tap()
+    }
+
+    private func assertValue(_ expected: String, for element: XCUIElement,
+                             timeout: TimeInterval = 3,
+                             file: StaticString = #filePath, line: UInt = #line) {
+        let predicate = NSPredicate(format: "value == %@", expected)
+        let expectation = XCTNSPredicateExpectation(predicate: predicate, object: element)
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation], timeout: timeout), .completed,
+                       "Expected control value \(expected), got \(element.value ?? "nil")",
+                       file: file, line: line)
     }
 
     private func recordScreen(_ name: String, app: XCUIApplication) {
