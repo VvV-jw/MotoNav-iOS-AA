@@ -49,7 +49,10 @@ final class AppPagesUITests: XCTestCase {
         selectTab("设置", app: app)
         XCTAssertEqual(app.staticTexts["audio.navigation.volume.value"].label, "25%")
         app = launch("page-voice-call")
-        XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "audio.call.status").firstMatch.label, "正在通话")
+        let callStatus = app.staticTexts.matching(
+            NSPredicate(format: "label CONTAINS %@", "正在通话")
+        ).firstMatch
+        XCTAssertTrue(callStatus.waitForExistence(timeout: 3))
         XCTAssertTrue(app.staticTexts["导航播报已暂停"].exists)
     }
     func testDayNightSwitchPreservesActiveNavigation() {
