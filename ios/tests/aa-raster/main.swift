@@ -84,8 +84,8 @@ check(cache.read(frame: frame, source: 3, buildings: false, node: node, style: 2
 rejects("Reject a material packet stored as original") { try cache.store(base, frame: frame, source: 3, node: node, style: 0) }
 rejects("Reject a palette packet stored as Vice City") { try cache.store(packet, frame: frame, source: 3, node: node, style: 1) }
 rejects("Reject a raster packet stored as GTA vectors") { try cache.store(packet, frame: frame, source: 3, node: node, style: 2) }
-let keys = (0...13).map { MapStylePolicy.cacheKey(theme: $0, buildings: false) }
-check(Set(keys).count == 14, "Every style has an independent cache identity")
+let keys = (0...14).map { MapStylePolicy.cacheKey(theme: $0, buildings: false) }
+check(Set(keys).count == 15, "Every style has an independent cache identity")
 check(MapStylePolicy.normalize(99) == 1 && MapStylePolicy.usesBasemap(11), "Invalid themes fall back safely and radar now uses vector roads")
 check(!MapStylePolicy.usesAmapCapture(2) && !MapStylePolicy.usesAmapCapture(0) && MapStylePolicy.usesAmapCapture(10), "Only real satellite imagery uses SDK pixels")
 check(!MapStylePolicy.usesBuildings(0, enabled: true) && !MapStylePolicy.usesBuildings(1, enabled: true), "Vector styles do not create screenshot building work")

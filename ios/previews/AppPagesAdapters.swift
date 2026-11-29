@@ -10,13 +10,16 @@ final class BleLink: ObservableObject {
     @Published var isReady = false
     @Published var status = "测试场景：未连接圆屏"
     @Published var device = RoundDeviceState(name: "MotoNav-测试圆屏")
-    var statAt = Date.distantPast, screenFps = "", screenStats = "等待圆屏实测", screenMHz = -1, screenFast = -1
+    var statAt = Date.distantPast, screenFps = "", screenStats = "等待圆屏实测"
+    @Published var screenMHz = 40
+    @Published var screenFast = 0
     var mediaHIDSupported = false, mediaHIDReady = false, mediaHIDMode = false, mediaAMSControls = 0
     var mediaSongInfo = "", mediaLyricsActive = false, mediaLyricsSupported = false, mediaLyricsStatus = ""
     @Published var mediaButtonsSupported = false
     @Published var mediaButtonsSwapped: Bool?
     var callStateSupported = false
     @Published var notificationLink = NotificationLinkState()
+    @Published var lastThemeCommand = ""
     var buildingsSupported = false, sentCount = 0, lastSent = "", bulkKB = 0
     func connect() { device.transition(to: .searching); status = "测试适配器：正在寻找圆屏" }
     func disconnect() { isReady = false; device.transition(to: .idle); status = "测试适配器：未连接圆屏" }
@@ -28,6 +31,7 @@ final class BleLink: ObservableObject {
     func cancelMapBulk() {}
     func send(_ value: String) {
         if value == "#BK,0" || value == "#BK,1" { mediaButtonsSwapped = value == "#BK,1" }
+        if value.hasPrefix("#t,") { lastThemeCommand = value }
     }
     func clearWeather() {}
     func sendImage(slot: Int, w: Int, h: Int, data: Data) {}

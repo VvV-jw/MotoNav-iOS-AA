@@ -9,11 +9,12 @@ final class Settings: ObservableObject {
     private let ud = UserDefaults.standard
 
     /// 风格编号（和固件一样）；列表顺序
-    static let themeOrder = [12, 13, 1, 0, 2, 3, 4, 5, 6, 7, 8, 9, 11, 10]
+    static let themeOrder = [12, 13, 14, 1, 0, 2, 3, 4, 5, 6, 7, 8, 9, 11, 10]
     static func themeName(_ t: Int) -> String {
         switch t {
         case 12: return "悬浮导航"
         case 13: return "海岸导航"
+        case 14: return "GTA6"
         case 11: return "龙珠雷达"
         case 0: return "原版"; case 2: return "GTA5"; case 3: return "赛博霓虹"; case 4: return "复古纸地图"
         case 5: return "极简黑白"; case 6: return "蓝图"; case 7: return "掌机像素"; case 8: return "雷达"
@@ -24,7 +25,8 @@ final class Settings: ObservableObject {
     static func themeDesc(_ t: Int) -> String {
         switch t {
         case 12: return "细线路网、蓝色路线与清晰转向，昼夜自动切换"
-        case 13: return "青绿海岸底图、金色路线与玻璃速度表，昼夜自动切换"
+        case 13: return "冷蓝海岸底图、蓝色路线与清晰指引，昼夜自动切换"
+        case 14: return "灰色路网、粉色路线与临近转向提示，巡航保持简洁"
         case 11: return "绿色矢量路网、雷达网格与导航目标"
         case 0: return "原版配色的清晰矢量道路与水域"
         case 2: return "GTA5 灰色完整路网、黄色导航线与游戏风格图标"

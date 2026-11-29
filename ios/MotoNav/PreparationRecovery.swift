@@ -49,6 +49,7 @@ struct PreparationRecoveryCheckpoint: Codable, Equatable {
         case 6: return "蓝图"; case 7: return "掌机像素"; case 8: return "雷达"
         case 9: return "寻宝罗盘"; case 11: return "龙珠雷达"; case 12: return "悬浮导航"
         case 13: return "海岸导航"
+        case 14: return "GTA6"
         default: return "地图"
         }
     }

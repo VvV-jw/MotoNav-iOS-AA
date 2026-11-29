@@ -92,6 +92,11 @@ check(floating.read(frame: frame, source: 3, buildings: false, node: node(0), st
 try floating.store(vectorBytes, frame: frame, source: 3, node: node(0), style: 13)
 check(floating.read(frame: frame, source: 3, buildings: false, node: node(0), style: 13) == vectorBytes,
       "Coast can cache a valid vector packet when the source has no optional areas")
+check(floating.read(frame: frame, source: 3, buildings: false, node: node(0), style: 14) == nil,
+      "GTA6 cannot consume a coast or floating appearance cache")
+try floating.store(vectorBytes, frame: frame, source: 3, node: node(0), style: 14)
+check(floating.read(frame: frame, source: 3, buildings: false, node: node(0), style: 14) == vectorBytes,
+      "GTA6 retains complete real roads when optional local area geometry is absent")
 check(floating.covering(frame: frame, source: 3, style: 12, buildings: false, x: 1500, y: 0, kmh: 60)?.packet.data == vectorBytes,
       "Nearby offline lookup uses the full 2400 metre vector extent")
 floatingClock.advance(8 * 24 * 3600)
@@ -107,7 +112,7 @@ do {
 
 stage("vector style isolation")
 let styles = RouteMapCache(root: root.appendingPathComponent("styles"), now: clock.now, availableBytes: disk.available)
-for style in Array(0...9) + [11, 12, 13] {
+for style in Array(0...9) + [11, 12, 13, 14] {
     try styles.store(template, frame: frame, source: 3, node: node(0), style: style)
     check(styles.read(frame: frame, source: 3, buildings: false, node: node(0), style: style) == template,
           "Each vector appearance persists complete roads")
@@ -118,7 +123,7 @@ for style in Array(0...9) + [11, 12, 13] {
         fail("Vector appearance accepted legacy raster bytes")
     } catch { checks += 1 }
 }
-check(styles.stats().files == 13, "Each vector appearance has one isolated cache entry")
+check(styles.stats().files == 14, "Each vector appearance has one isolated cache entry")
 check(styles.read(frame: frame, source: 3, buildings: false, node: node(0), style: 10) == nil,
       "Satellite never consumes vector-style cached roads")
 

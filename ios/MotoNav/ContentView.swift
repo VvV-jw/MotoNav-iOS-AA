@@ -4,8 +4,8 @@ import AVFoundation
 
 /// 版本：跟随 App 版本（见 Config.swift）
 ///
-/// 主界面：圆屏连接状态、搜索目的地 / 导入高德分享路线、选路线、开始导航、巡航、圆屏设置、Key 设置、调试信息
-/// （深灰中性色界面）
+/// Navigation starts on the map. Accessory controls and app preferences each
+/// have one destination, while route ownership stays with the existing bridges.
 struct ContentView: View {
     @ObservedObject var ble = BleLink.shared
     @ObservedObject var navi = NaviBridge.shared
@@ -16,9 +16,7 @@ struct ContentView: View {
     @ObservedObject var map = MapFeeder.shared
     @ObservedObject var history = History.shared
     @ObservedObject var favorites = Favorites.shared
-    @State private var page = 3
-    @State private var showDeviceSettings = false
-    @AppStorage("phone_appearance") private var phoneAppearance = 0
+    @State private var page = 0
     @State private var homeTravelMode = 2 // 0 motorcycle SDK, 2 driving SDK; the selected mode is explicit.
     @State private var homePanelExpanded = false
     @State private var homeCenterRequest = UUID()
@@ -27,9 +25,6 @@ struct ContentView: View {
     @State private var showJourneyList = false
     @State private var showViaEditor = false
     @State private var viaEditTicket: RoutePlanningGeneration.Ticket?
-    @AppStorage("voice_rate") private var voiceRate = Double(AVSpeechUtteranceDefaultSpeechRate)
-    @AppStorage("voice_pitch") private var voicePitch = 1.0
-    @AppStorage("voice_id") private var voiceID = ""
 
     @State private var query = ""
     @State private var dest: SearchService.Place?
@@ -45,10 +40,12 @@ struct ContentView: View {
     @State private var addingVia = false               // 正在搜途经点
 
     #if MOTONAV_SCREENSHOTS
+    @State private var previewVoice = false
     /// Only the disposable simulator host can select an initial tab. The shipping
     /// target never defines this compilation flag or reads screenshot arguments.
     init(previewPage: Int = 0, previewDestination: SearchService.Place? = nil, previewTravelMode: Int = 0, previewExpanded: Bool = false) {
-        _page = State(initialValue: min(4, max(0, previewPage)))
+        _page = State(initialValue: previewPage == 1 ? 3 : previewPage == 2 ? 4 : min(4, max(0, previewPage)))
+        _previewVoice = State(initialValue: previewPage == 2)
         _dest = State(initialValue: previewDestination)
         _query = State(initialValue: previewDestination?.name ?? "")
         _homePanelExpanded = State(initialValue: previewDestination != nil || previewExpanded)
@@ -74,41 +71,22 @@ struct ContentView: View {
                     .background(Self.card)
                     .overlay(alignment: .bottom) { Rectangle().fill(Self.stroke).frame(height: 1) }
             }
-            ZStack {
-                ForEach([page], id: \.self) { index in
-                    if index == 0 {
-                        mapHome
-                    } else if index == 3 {
-                        DeviceDashboardView(ble: ble, openDisplay: { page = 1 },
-                            openSettings: { showDeviceSettings = true }, openMap: { page = 0 })
-                    } else { ScrollView {
-                        VStack(alignment: .leading, spacing: 16) {
-                            header
-                            if index == 1 { displayCard; MapCacheManagementView() }
-                            else if index == 2 { voiceCard }
-                            else { keyCard; Text(weather.detail).foregroundColor(Self.sub) }
-                        }.padding(20).frame(maxWidth: 680).frame(maxWidth: .infinity)
-                    } }
+            TabView(selection: $page) {
+                mapHome
+                    .tabItem { Label("导航", systemImage: "location.north.line").accessibilityIdentifier("tab.map") }
+                    .tag(0).accessibilityIdentifier("tab.map")
+                AppNavigationContainer {
+                    DeviceDashboardView(ble: ble)
                 }
+                .tabItem { Label("圆屏", systemImage: "circle.circle").accessibilityIdentifier("tab.device") }
+                .tag(3).accessibilityIdentifier("tab.device")
+                AppNavigationContainer {
+                    settingsHome
+                }
+                .tabItem { Label("设置", systemImage: "gearshape").accessibilityIdentifier("tab.settings") }
+                .tag(4).accessibilityIdentifier("tab.settings")
             }
-            HStack(spacing: 0) {
-                ForEach([3, 0, 1, 2, 4], id: \.self) { index in
-                    Button { hideKeyboard(); page = index } label: {
-                        VStack(spacing: 4) {
-                            Image(systemName: ["map", "sun.max", "speaker.wave.2", "circle", "person.crop.circle"][index])
-                                .font(.title3)
-                            Text(["地图", "显示", "语音", "圆屏", "我的"][index])
-                                .font(.caption2).lineLimit(1).minimumScaleFactor(0.8)
-                        }.frame(maxWidth: .infinity, minHeight: 44).padding(.vertical, 7)
-                            .foregroundColor(page == index ? AppPalette.accent : AppPalette.secondary)
-                            .background(Capsule().fill(page == index ? AppPalette.raised : .clear))
-                            .padding(.horizontal, 3)
-                    }.buttonStyle(.plain)
-                        .accessibilityLabel(["地图", "圆屏显示", "导航语音", "圆屏", "地图 Key"][index])
-                        .accessibilityIdentifier(["tab.map", "tab.display", "tab.voice", "tab.device", "tab.keys"][index])
-                }
-            }.padding(.horizontal, 8).padding(.top, 7).background(Self.card)
-                .overlay(alignment: .top) { Rectangle().fill(AppPalette.border).frame(height: 1) }
+            .onChange(of: page) { _ in hideKeyboard() }
         }
         .background(ContentView.bg.ignoresSafeArea())
         .appScreen()
@@ -119,24 +97,9 @@ struct ContentView: View {
             ViaDraftEditor(points: navi.vias.map { .init(name: $0.name, lat: $0.lat, lng: $0.lng) }, limit: JourneyMode.drive.maximumVias,
                 onApply: { navi.applyVias($0, ticket: viaEditTicket) }, onCancel: { navi.cancelViaEditing(ticket: viaEditTicket) })
         }
-        .sheet(isPresented: $showRides) { NavigationView { RideHistoryView() } }
+        .sheet(isPresented: $showRides) { AppNavigationContainer { RideHistoryView() } }
         .fullScreenCover(isPresented: $showNavi) { NaviScreen() }
         .sheet(isPresented: $showKeys) { KeySetupView() }
-        .sheet(isPresented: $showDeviceSettings) {
-            DeviceDetailSheet(title: "圆屏设置") {
-                DeviceGroup {
-                    Text("手机外观").font(.headline)
-                    Picker("手机外观", selection: $phoneAppearance) {
-                        Text("跟随系统").tag(0); Text("浅色").tag(1); Text("深色").tag(2)
-                    }.pickerStyle(.segmented).accessibilityIdentifier("device.appearance")
-                }
-                settingsCard
-                NotificationSettingsView(connected: ble.isReady, state: ble.notificationLink,
-                    test: { ble.testNotification() }, refresh: { ble.retryNotificationCapability() })
-                PerformanceRecordingView()
-                debugCard
-            }
-        }
         .cruiseNavigationAlert(isPresented: $showCruiseNavigationAlert)
         .onAppear {                                    // iOS v0.7 打开 App 时，高德或高德 key 没填就提醒一次
             homeLocation.start()
@@ -153,10 +116,88 @@ struct ContentView: View {
         }
     }
 
+    @ViewBuilder
+    private var settingsHome: some View {
+        #if MOTONAV_SCREENSHOTS
+        if previewVoice { AppVoiceSettingsView() }
+        else { appSettings }
+        #else
+        appSettings
+        #endif
+    }
+
+    private var appSettings: some View {
+        Form {
+            Section("骑行") {
+                NavigationLink {
+                    AppVoiceSettingsView()
+                } label: {
+                    Label("导航语音", systemImage: "speaker.wave.2")
+                }
+                .accessibilityIdentifier("settings.voice")
+                NavigationLink {
+                    ScrollView {
+                        VStack(spacing: 16) {
+                            DepartureReadinessView { showKeys = true }
+                            MapCacheManagementView()
+                        }.padding(16).frame(maxWidth: 680).frame(maxWidth: .infinity)
+                    }
+                        .navigationTitle("离线地图").navigationBarTitleDisplayMode(.inline)
+                        .appScreen()
+                } label: {
+                    Label("离线地图", systemImage: "arrow.down.circle")
+                }
+                .accessibilityIdentifier("settings.offline")
+                NavigationLink {
+                    KeySetupView(embedded: true)
+                } label: {
+                    HStack {
+                        Label("地图与天气", systemImage: "map")
+                        Spacer()
+                        if settings.keysMissing {
+                            Text("待配置").font(.caption).foregroundStyle(AppPalette.warning)
+                        }
+                    }
+                }
+                .accessibilityIdentifier("settings.maps")
+            }
+            Section("应用") {
+                NavigationLink {
+                    AppAppearanceSettingsView()
+                } label: {
+                    Label("外观", systemImage: "circle.lefthalf.filled")
+                }
+                .accessibilityIdentifier("settings.appearance")
+                NavigationLink {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 16) {
+                            PerformanceRecordingView()
+                            debugCard
+                        }
+                        .padding(16).frame(maxWidth: 680).frame(maxWidth: .infinity)
+                    }
+                    .navigationTitle("诊断与性能").navigationBarTitleDisplayMode(.inline)
+                    .appScreen()
+                } label: {
+                    Label("诊断与性能", systemImage: "waveform.path.ecg")
+                }
+                .accessibilityIdentifier("settings.diagnostics")
+                HStack {
+                    Text("版本")
+                    Spacer()
+                    Text(APP_VERSION).foregroundStyle(AppPalette.secondary)
+                }
+            }
+        }
+        .navigationTitle("设置")
+        .appListSurface()
+        .accessibilityIdentifier("settings.workspace")
+    }
+
     private var mapHome: some View {
         GeometryReader { geometry in
             ZStack(alignment: .top) {
-                HomeMapView(destination: dest, centerRequest: homeCenterRequest, active: !showNavi) { place in choose(place) }
+                HomeMapView(destination: dest, centerRequest: homeCenterRequest, active: page == 0 && !showNavi) { place in choose(place) }
                     .ignoresSafeArea(edges: .top)
                 VStack(spacing: 10) {
                     homeSearchBar
@@ -210,8 +251,6 @@ struct ContentView: View {
                 HStack {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(dest?.name ?? "去哪儿？").font(.headline).lineLimit(1)
-                        Text(homePanelExpanded ? "地点、路线与骑行工具" : "搜索地点，或长按地图选目的地")
-                            .font(.caption).foregroundColor(Self.sub).lineLimit(1)
                     }
                     Spacer()
                     Image(systemName: homePanelExpanded ? "chevron.down" : "chevron.up").frame(width: 32)
@@ -223,12 +262,12 @@ struct ContentView: View {
                 homeTravelMode = mode; navi.clearPlan(); addingVia = false
                 if let point = dest, !needAmapKey() { navi.plan(toLat: point.lat, lng: point.lng, name: point.name, mode: sdkTravelMode) }
             })) {
-                Text("摩托车 SDK").tag(0); Text("驾车 SDK").tag(2)
+                Text("摩托车").tag(0); Text("汽车").tag(2)
             }.pickerStyle(.segmented).disabled(routeSwitchBlocked)
                 .accessibilityIdentifier("home.travelMode")
             if !homePanelExpanded {
                 if let place = dest {
-                    Button("查看\(sdkTravelMode.title) SDK 路线") {
+                    Button("查看路线") {
                         guard !navigationBlockedByCruise() else { return }
                         homePanelExpanded = true
                         if !navi.routeReady, !needAmapKey() { navi.plan(toLat: place.lat, lng: place.lng, name: place.name, mode: sdkTravelMode) }
@@ -236,8 +275,21 @@ struct ContentView: View {
                 } else {
                     HStack(spacing: 8) {
                         Button("常用行程") { showJourneyList = true }.frame(maxWidth: .infinity).accessibilityIdentifier("journeys.open")
-                        Button("导入路线") { homePanelExpanded = true; pasteShare() }.frame(maxWidth: .infinity)
-                        Button("骑行工具") { homePanelExpanded = true }.frame(maxWidth: .infinity)
+                        Button(navi.cruising ? "结束巡航" : "开始巡航", action: toggleCruise)
+                            .frame(maxWidth: .infinity)
+                            .disabled(!canToggleCruise)
+                            .accessibilityIdentifier("cruise.toggle")
+                        Menu {
+                            Button { homePanelExpanded = true; pasteShare() } label: {
+                                Label("导入高德路线", systemImage: "doc.on.clipboard")
+                            }
+                            Button { showRides = true } label: {
+                                Label("骑行轨迹", systemImage: "point.topleft.down.curvedto.point.bottomright.up")
+                            }
+                        } label: {
+                            Image(systemName: "ellipsis").frame(width: 44, height: 44)
+                        }
+                        .accessibilityLabel("更多骑行选项")
                     }.buttonStyle(AppSecondaryButtonStyle())
                 }
                 if let checkpoint = navi.pendingRecovery {
@@ -255,13 +307,12 @@ struct ContentView: View {
                             Button("骑行轨迹") { showRides = true }.frame(maxWidth: .infinity)
                         }.buttonStyle(AppSecondaryButtonStyle())
                         cruiseCard
-                        DepartureReadinessView { showKeys = true }
                     }.padding(.bottom, 6)
                 }.frame(maxHeight: max(180, maxHeight - 110))
             }
         }.padding(14).foregroundColor(AppPalette.text)
-            .background(RoundedRectangle(cornerRadius: 22).fill(Self.card.opacity(0.98)))
-            .overlay(RoundedRectangle(cornerRadius: 22).stroke(Self.stroke, lineWidth: 1))
+            .background(RoundedRectangle(cornerRadius: 8).fill(Self.card.opacity(0.98)))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Self.stroke, lineWidth: 1))
     }
 
     private var activeNavigationBanner: some View {
@@ -269,18 +320,20 @@ struct ContentView: View {
             if navi.navigating || independent.running {
                 HStack {
                     VStack(alignment:.leading,spacing:3) {
-                        Text("导航继续运行中").bold()
+                        Text("导航中").font(.caption).foregroundStyle(AppPalette.secondary)
                         Text(independent.running ? (independent.route?.request.end.name ?? "当前目的地") : (navi.journeyDestination?.name ?? "当前目的地"))
-                            .font(.caption).lineLimit(1)
-                        Text(settings.voiceMuted ? "导航语音已静音" : "导航语音播报已开启")
-                            .font(.caption).foregroundColor(settings.voiceMuted ? AppPalette.warning : AppPalette.accent)
-                        if settings.voiceMuted { Button("恢复播报") { settings.voiceMuted = false }.font(.caption).accessibilityIdentifier("navigation.resumeVoice") }
-                        Text(independent.running ? independent.instruction : "\(navi.uiDir) · \(navi.uiDist) 米")
-                            .font(.caption).lineLimit(1)
+                            .font(.subheadline.weight(.semibold)).lineLimit(1)
                     }
                     Spacer()
+                    if settings.voiceMuted {
+                        Button { settings.voiceMuted = false } label: {
+                            Image(systemName: "speaker.slash").frame(width: 44, height: 44)
+                        }
+                        .accessibilityLabel("恢复导航播报")
+                        .accessibilityIdentifier("navigation.resumeVoice")
+                    }
                     Button("回到导航") {
-                        if independent.running { shareStatus = "旧独立导航需要结束后重新按 SDK 规划"; page = 0; homePanelExpanded = true }
+                        if independent.running { shareStatus = "请结束旧导航后重新规划路线"; page = 0; homePanelExpanded = true }
                         else { showNavi=true }
                     }.foregroundColor(AppPalette.text).accessibilityIdentifier("navigation.continue")
                 }.padding(12).background(Self.card).foregroundColor(AppPalette.text)
@@ -288,50 +341,10 @@ struct ContentView: View {
         }
     }
 
-    // MARK: 标题
-    private var header: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(page == 1 ? "圆屏显示" : page == 2 ? "导航语音" : "我的")
-                .font(.largeTitle.weight(.bold))
-                .foregroundColor(AppPalette.text)
-            Text("圆屏导航 · \(APP_VERSION)").font(.caption).foregroundColor(ContentView.sub)
-        }
-        .padding(.top, 8)
-    }
-
-    // MARK: 圆屏状态
-    private var statusCard: some View {
-        CardView {
-            HStack {
-                Circle().fill(ble.isReady ? AppPalette.success : AppPalette.warning).frame(width: 10, height: 10)
-                Text("圆屏").foregroundColor(AppPalette.text).bold()
-                Spacer()
-                Button(ble.isReady ? "断开" : "连接") { ble.isReady ? ble.disconnect() : ble.connect() }
-                    .foregroundColor(AppPalette.accent)
-            }
-            Text(ble.status).font(.footnote).foregroundColor(ContentView.sub)
-            // iOS v0.6 圆屏画小地图时每 2 秒回报一次帧率
-            if ble.isReady, Date().timeIntervalSince(ble.statAt) < 10, !ble.screenFps.isEmpty {
-                Text("小地图 \(ble.screenFps) 帧/秒").font(.footnote).foregroundColor(ContentView.sub)
-            }
-            if navi.navigating {
-                Text("导航中：\(navi.uiDir) \(navi.uiDist) 米 · \(navi.uiSpeed) km/h").font(.footnote).foregroundColor(AppPalette.accent)
-                if navi.uiRemainM > 0 {
-                    Text("剩余 \(NaviBridge.distText(navi.uiRemainM)) · 约 \(NaviBridge.durText(navi.uiRemainS)) · \(ContentView.etaText(navi.uiRemainS)) 到达")
-                        .font(.footnote).foregroundColor(AppPalette.text)
-                }
-                Button("回到导航画面") { showNavi = true }.foregroundColor(AppPalette.text)
-            }
-            CurrentMapStatusView(title: "当前路网", refreshIdentifier: "map.current.refresh")
-            Text("\(MapStylePolicy.usesVector(settings.theme) ? "OpenFreeMap" : "高德") · \(Settings.themeName(settings.theme))")
-                .font(.caption2).foregroundColor(ContentView.sub)
-        }
-    }
-
     private var recoveryCard: some View {
         Group {
             if let checkpoint = navi.pendingRecovery {
-                CardView {
+                VStack(alignment: .leading, spacing: 10) {
                     Text("继续上次路线").foregroundColor(AppPalette.text).bold()
                     Text(checkpoint.destination.name.isEmpty ? "上次选择的目的地" : checkpoint.destination.name)
                         .foregroundColor(AppPalette.accent)
@@ -358,7 +371,7 @@ struct ContentView: View {
         guard !navigationBlockedByCruise() else { return }
         homePanelExpanded = true; page = 0
         guard journey.mode != .bicycle else {
-            shareStatus = "这条自行车行程尚未接入原生 SDK，请选择摩托车或驾车模式重新规划"
+            shareStatus = "暂不支持这条自行车行程，请选择摩托车或汽车重新规划"
             return
         }
         guard !needAmapKey() else { shareStatus = "请先填写地图 Key，尚未切换行程"; return }
@@ -391,13 +404,13 @@ struct ContentView: View {
             shareStatus = "" // Existing route status displays planning, success or failure as it arrives.
         } else {
             homePanelExpanded = true
-            shareStatus = "上次使用独立路线引擎，请重新选择目的地按原生 SDK 规划；不会自动恢复旧路线"
+            shareStatus = "上次路线使用旧版导航，请重新选择目的地并规划"
         }
     }
 
     // MARK: 去哪儿
     private var destCard: some View {
-        CardView {
+        VStack(alignment: .leading, spacing: 12) {
             // iOS v0.3 导入高德 App 分享的路线（比如高德里规划好的摩托车路线）
             if !addingVia {
             Button { pasteShare() } label: {
@@ -518,7 +531,7 @@ struct ContentView: View {
                                enabled: navi.cruising || (navi.routeReady && !navi.editingVias)) {
                         startNavigation(emulate: false)
                     }.accessibilityIdentifier("navigation.start")
-                    PillButton(title: "模拟导航", color: AppPalette.raised, secondary: true,
+                    PillButton(title: "模拟", color: AppPalette.raised, secondary: true,
                                enabled: navi.cruising || (navi.routeReady && !navi.editingVias)) {
                         startNavigation(emulate: true)
                     }.accessibilityIdentifier("navigation.simulate")
@@ -612,7 +625,7 @@ struct ContentView: View {
                 switch res {
                 case .success(let r):
                     guard !needAmapKey() else { shareStatus = "路线已读取；填写地图 Key 后请重新导入"; return }
-                    guard r.kind != "自行车" else { shareStatus = "自行车分享路线尚未接入原生 SDK，未启动网页或替换出行模式"; return }
+                    guard r.kind != "自行车" else { shareStatus = "暂不支持自行车分享路线，请选择摩托车或汽车重新规划"; return }
                     shareStatus = "已读取：\(r.kind)路线 \(NaviBridge.distText(r.distance > 0 ? r.distance : Int(r.total)))" +
                         (r.timeS > 0 ? "，约 \(NaviBridge.durText(r.timeS))" : "") +
                         (r.restored ? "" : "（高德没能原样还原，可能和分享的稍有不同）")
@@ -644,7 +657,7 @@ struct ContentView: View {
 
     private var motorcycleConfiguration: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("摩托车 SDK · 车辆信息").font(.subheadline.bold()).foregroundColor(AppPalette.text)
+            Text("摩托车信息").font(.subheadline.bold()).foregroundColor(AppPalette.text)
             TextField("车牌号", text: $settings.motorcyclePlate)
                 .textInputAutocapitalization(.characters).autocorrectionDisabled()
                 .textFieldStyle(.roundedBorder).accessibilityIdentifier("sdk.motorcycle.plate")
@@ -657,170 +670,41 @@ struct ContentView: View {
                 guard !navigationBlockedByCruise() else { return }
                 hideKeyboard()
                 if !routeSwitchBlocked, !needAmapKey(), !navi.applyVehicleAndReplan() {
-                    shareStatus = "当前没有可更新的摩托车 SDK 路线，请先选择目的地"
+                    shareStatus = "请先选择目的地并规划摩托车路线"
                 }
             }.buttonStyle(AppSecondaryButtonStyle()).disabled(routeSwitchBlocked && !navi.cruising)
         }.disabled(navi.navigating)
     }
 
     // MARK: 巡航
+    private var canToggleCruise: Bool {
+        navi.cruising || (!navi.navigating && !navi.calculating && !navi.editingVias &&
+            !RoutePlanningGeneration.shared.isBusy && !independent.running)
+    }
+
+    private func toggleCruise() {
+        cruiseNote = ""
+        if navi.cruising { navi.stopCruise() }
+        else if !needAmapKey(), let error = navi.startCruise() { cruiseNote = error; homePanelExpanded = true }
+    }
+
     private var cruiseCard: some View {
-        CardView {
+        VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text("巡航模式").foregroundColor(AppPalette.text).bold()
                 Spacer()
                 if navi.cruising { Text("进行中 · \(navi.uiSpeed) km/h").font(.caption).foregroundColor(AppPalette.accent) }
             }
-            Text("不设目的地：骑车时提醒前方测速、电子眼和急弯、学校、事故多发等道路安全提示，圆屏照常显示小地图")
-                .font(.caption).foregroundColor(ContentView.sub)
             if navi.cruising { Text(navi.info).font(.footnote).foregroundColor(ContentView.sub) }
             PillButton(title: navi.cruising ? "结束巡航" : "开始巡航", color: navi.cruising ? AppPalette.raised : AppPalette.action, secondary: navi.cruising,
-                       enabled: navi.cruising || (!navi.navigating && !navi.calculating && !navi.editingVias &&
-                                                 !RoutePlanningGeneration.shared.isBusy && !WebMotorSession.shared.running)) {
-                cruiseNote = ""
-                if navi.cruising { navi.stopCruise() }
-                else if !needAmapKey(), let err = navi.startCruise() { cruiseNote = err }
-            }
+                       enabled: canToggleCruise, action: toggleCruise)
+                .accessibilityIdentifier("cruise.toggle")
             if !cruiseNote.isEmpty { Text(cruiseNote).font(.caption).foregroundColor(AppPalette.warning) }
         }
     }
 
-    // MARK: 圆屏设置
-    private var settingsCard: some View {
-        CardView {
-            Text("圆屏设置").foregroundColor(AppPalette.text).bold()
-            Picker("开机动画", selection: $settings.bootBrand) {
-                ForEach(Settings.bootBrands.indices, id: \.self) { i in Text(Settings.bootBrands[i]).tag(i) }
-            }.tint(AppPalette.accent)
-            Text(settings.bootStatus).font(.caption).foregroundColor(ContentView.sub)
-            Toggle("蓝牙媒体按键（汽水音乐等）", isOn: $settings.musicHID).foregroundColor(AppPalette.text).tint(AppPalette.control)
-            Toggle("互换两个实体按键", isOn: $settings.swapMediaButtons)
-                .tint(AppPalette.control)
-                .disabled(!ble.mediaButtonsSupported)
-                .accessibilityIdentifier("media.buttons.swap")
-            if ble.mediaButtonsSupported {
-                Text(ble.mediaButtonsSwapped == settings.swapMediaButtons ? "实体按键已同步" : "等待圆屏确认按键设置")
-                    .font(.caption).foregroundColor(ContentView.sub)
-            }
-            if settings.musicHID {
-                Text(ble.mediaHIDSupported
-                     ? (ble.mediaHIDReady && ble.mediaHIDMode ? "媒体按键已就绪" : ble.mediaAMSControls > 0 && ble.mediaHIDMode ? "AMS 媒体控制已就绪，HID 当前不可用" : "请在 iPhone 设置 → 蓝牙中配对 MotoNav；按圆屏配对码提示完成")
-                     : "需要圆屏 HID 固件 v7.9.0 或更新版，连接后自动同步")
-                    .font(.caption).foregroundColor(ContentView.sub)
-                if !ble.mediaSongInfo.isEmpty {
-                    Text(ble.mediaSongInfo).font(.caption).foregroundColor(AppPalette.accent)
-                }
-                Toggle("显示逐句歌词", isOn: $settings.musicLyrics).foregroundColor(AppPalette.text).tint(AppPalette.control)
-                Text("默认关闭，上方歌名、下方歌手。开启后按歌曲信息从 LRCLIB 匹配歌词，歌词显示在歌手下方；未匹配到时保留歌名和歌手。")
-                    .font(.caption).foregroundColor(ContentView.sub)
-                if !settings.musicLyrics && ble.mediaLyricsActive { Text("正在关闭圆屏歌词…").font(.caption).foregroundColor(ContentView.sub) }
-                if settings.musicLyrics {
-                    Text(ble.mediaLyricsSupported ? ble.mediaLyricsStatus : "需要圆屏固件 v7.11.0 或更新版")
-                        .font(.caption).foregroundColor(AppPalette.accent)
-                }
-                Text("先在汽水、网易云或 QQ 音乐开始播放，再用圆屏控制。歌曲信息取决于当前播放器提供的内容。")
-                    .font(.caption).foregroundColor(ContentView.sub)
-            } else {
-                Button("授权 Apple Music 圆屏控制") { MusicBridge.shared.authorize() }
-                    .foregroundColor(AppPalette.accent)
-            }
-            Text("关闭蓝牙媒体按键后，改用系统音乐 App 控制。不读取来电号码。巡航连续停车 10 分钟自动结束。")
-                .font(.caption).foregroundColor(ContentView.sub)
-            Text("圆屏方向").foregroundColor(AppPalette.text).padding(.top, 6)
-            RotationDial(degrees: $settings.rotationDeg)      // iOS v0.5.1 按住圆盘转动调角度
-            Text("按住圆盘转动（顺时针为正），浅色指针是画面上方在圆屏上朝的方向，圆屏会跟着实时转。转到 0°/90°/180°/270° 附近会吸住。任意角度要圆屏固件 v7.10.1；旧固件会转到最接近的 90°")
-                .font(.caption2).foregroundColor(ContentView.sub)
-            // iOS v0.6 屏幕刷新速度、快速刷屏（圆屏存起来并自动重启；当前值来自圆屏的帧率回报）
-            Text("刷新速度").foregroundColor(AppPalette.text).padding(.top, 6)
-            Picker("刷新速度", selection: Binding(get: { ble.screenMHz }, set: { ble.setScreenMHz($0) })) {
-                Text("40 标准").tag(40); Text("60").tag(60); Text("80").tag(80)
-            }
-            .pickerStyle(.segmented)
-            .disabled(!ble.isReady)
-            Toggle("快速刷屏", isOn: Binding(get: { ble.screenFast == 1 }, set: { ble.setScreenFast($0) }))
-                .foregroundColor(AppPalette.text).tint(AppPalette.control)
-                .disabled(!ble.isReady)
-            Text(ble.screenMHz < 0
-                 ? "越快画面撕裂越轻；花屏就切回 40、关掉快速刷屏。切换后圆屏会自动重启。现在的值要等圆屏显示过小地图才知道"
-                 : "越快画面撕裂越轻；花屏就切回 40、关掉快速刷屏。切换后圆屏会自动重启")
-                .font(.caption2).foregroundColor(ContentView.sub)
-            Toggle("亮度跟着昼夜自动调", isOn: $settings.brightAuto).foregroundColor(AppPalette.text).tint(AppPalette.control)
-            if settings.brightAuto {
-                HStack {
-                    Text("白天").foregroundColor(AppPalette.text)
-                    Slider(value: $settings.brightDay, in: 5...255, step: 5).tint(AppPalette.accent)
-                    Text("\(Int(settings.brightDay))").font(.caption).foregroundColor(ContentView.sub).frame(width: 34)
-                }
-                HStack {
-                    Text("夜间").foregroundColor(AppPalette.text)
-                    Slider(value: $settings.brightNight, in: 5...255, step: 5).tint(AppPalette.accent)
-                    Text("\(Int(settings.brightNight))").font(.caption).foregroundColor(ContentView.sub).frame(width: 34)
-                }
-                if !settings.brightDesc.isEmpty { Text(settings.brightDesc).font(.caption2).foregroundColor(ContentView.sub) }
-            } else {
-                HStack {
-                    Text("亮度").foregroundColor(AppPalette.text)
-                    Slider(value: $settings.brightness, in: 5...255, step: 5).tint(AppPalette.accent)
-                    Text("\(Int(settings.brightness))").font(.caption).foregroundColor(ContentView.sub).frame(width: 34)
-                }
-            }
-        }
-    }
-
-    private var displayCard: some View {
-        CardView {
-            Text("圆屏显示").foregroundColor(AppPalette.text).bold()
-            Toggle("路程进度环", isOn: $settings.progressRing).foregroundColor(AppPalette.text).tint(AppPalette.control)
-            Picker("预判", selection: $settings.leadMs) {
-                Text("关闭").tag(0); Text("0.3秒").tag(300); Text("0.6秒").tag(600)
-            }.pickerStyle(.segmented)
-            Text("地图状态：\(map.shortStatus)").font(.caption).foregroundColor(Self.sub)
-            HStack {
-                Text("风格").foregroundColor(AppPalette.text)
-                Spacer()
-                Picker("风格", selection: $settings.theme) {
-                    ForEach(Settings.themeOrder, id: \.self) { t in Text(Settings.themeName(t)).tag(t) }
-                }
-                .tint(AppPalette.accent)
-            }
-            Text(Settings.themeDesc(settings.theme)).font(.caption2).foregroundColor(ContentView.sub)
-            Toggle("小地图", isOn: $settings.mapOn).foregroundColor(AppPalette.text).tint(AppPalette.control)
-            if settings.mapOn {
-                Text(MapStylePolicy.usesVector(settings.theme) ? "地图来源：OpenFreeMap / OpenStreetMap（矢量路网）" : "地图来源：高德")
-                    .font(.caption).foregroundColor(ContentView.sub)
-                if settings.mapSource == MapFeeder.SRC_AMAP && MapStylePolicy.usesBuildings(settings.theme, enabled: true) {
-                    Toggle("俯视建筑轮廓", isOn: $settings.buildings).foregroundColor(AppPalette.text).tint(AppPalette.control)
-                    Text(ble.buildingsSupported ? "圆屏支持建筑图层，默认提取高德建筑俯视轮廓" : "正在查询圆屏建筑能力；确认前先显示普通底图")
-                        .font(.caption2).foregroundColor(ContentView.sub)
-                    if ble.isReady && !ble.buildingsSupported {
-                        Button("重新查询建筑能力") { ble.retryBuildingCapability() }
-                    }
-                    if !map.buildingInfo.isEmpty { Text(map.buildingInfo).font(.caption).foregroundColor(ContentView.sub) }
-                }
-                Text(map.offlineStatus).font(.caption).foregroundColor(ContentView.sub)
-                Text("选定路线后，前台自动下载沿途地图；锁屏使用已保存地图包。请等下载完成再出发。")
-                    .font(.caption2).foregroundColor(ContentView.sub)
-                Text("走过的路线").foregroundColor(AppPalette.text)
-                Picker("走过的路线", selection: $settings.trail) {
-                    Text("变灰").tag(1); Text("擦除").tag(2)
-                }
-                .pickerStyle(.segmented)
-                Toggle("清爽模式", isOn: $settings.clean).foregroundColor(AppPalette.text).tint(AppPalette.control)
-                Text("清爽模式：地图保留，去掉红绿灯、电子眼、安全提示、测速牌和行程信息").font(.caption2).foregroundColor(ContentView.sub)
-            }
-            Text("昼夜配色").foregroundColor(AppPalette.text)
-            Picker("昼夜配色", selection: $settings.nightMode) {
-                Text("自动（日出日落）").tag(0); Text("白天").tag(1); Text("夜间").tag(2)
-            }
-            .pickerStyle(.segmented)
-            .accessibilityIdentifier("palette.mode")
-            Text("导航地图与圆屏同步切换").font(.caption2).foregroundColor(ContentView.sub)
-            if !settings.nightDesc.isEmpty { Text(settings.nightDesc).font(.caption2).foregroundColor(ContentView.sub) }
-            Toggle("弯道急缓上色", isOn: $settings.curve).foregroundColor(AppPalette.text).tint(AppPalette.control)
-        }
-    }
     private var favoritesCard: some View {
-        CardView {
+        VStack(alignment: .leading, spacing: 10) {
             Text("常用目的地").foregroundColor(AppPalette.text).bold()
             if favorites.places.isEmpty { Text("选择目的地后点收藏").foregroundColor(Self.sub) }
             ForEach(favorites.places) { place in
@@ -832,37 +716,6 @@ struct ContentView: View {
             }
         }
     }
-    private var voiceCard: some View {
-        CardView {
-            Text("导航语音").foregroundColor(AppPalette.text).bold()
-            Toggle("导航静音", isOn: $settings.voiceMuted).tint(AppPalette.control)
-            AudioControlsView()
-            Toggle("播报时压低音乐", isOn: $settings.duck).tint(AppPalette.control)
-            Picker("系统音色", selection: $voiceID) {
-                Text("自动优选中文").tag("")
-                ForEach(AVSpeechSynthesisVoice.speechVoices().filter { $0.language.hasPrefix("zh") }, id: \.identifier) { voice in
-                    Text(voice.name).tag(voice.identifier)
-                }
-            }
-            Text("语速"); Slider(value: $voiceRate, in: 0.3...0.6)
-            Text("音调"); Slider(value: $voicePitch, in: 0.7...1.4)
-            Button("试听播报") { Speech.shared.test() }
-        }.foregroundColor(AppPalette.text).tint(AppPalette.accent)
-    }
-
-    // MARK: Key 设置
-    private var keyCard: some View {
-        CardView {
-            Text("Key 设置").foregroundColor(AppPalette.text).bold()
-            Text("高德 Key：\(Settings.mask(settings.amapKeyInUse))（搜索、导航、巡航用）")
-                .font(.footnote).foregroundColor(settings.amapKeyInUse.isEmpty ? AppPalette.warning : ContentView.sub)
-            Text("和风天气：\(weather.host.isEmpty || weather.key.isEmpty ? "未配置（可选）" : "已配置")")
-                .font(.footnote).foregroundColor(ContentView.sub)
-            Button(settings.keysMissing ? "去填写" : "修改") { showKeys = true }
-                .foregroundColor(AppPalette.accent)
-        }
-    }
-
     /// 没填高德 key：弹出填写页，返回 true（调用的地方就不往下做了）
     private func needAmapKey() -> Bool {
         if settings.amapKeyInUse.isEmpty { hideKeyboard(); showKeys = true; return true }
@@ -893,6 +746,66 @@ struct ContentView: View {
                 .textSelection(.enabled)
             }
         }
+    }
+}
+
+private struct AppVoiceSettingsView: View {
+    @ObservedObject private var settings = Settings.shared
+    @AppStorage("voice_rate") private var voiceRate = Double(AVSpeechUtteranceDefaultSpeechRate)
+    @AppStorage("voice_pitch") private var voicePitch = 1.0
+    @AppStorage("voice_id") private var voiceID = ""
+    private static let chineseVoices = AVSpeechSynthesisVoice.speechVoices().filter { $0.language.hasPrefix("zh") }
+
+    var body: some View {
+        Form {
+            Section("播报") {
+                Toggle("导航静音", isOn: $settings.voiceMuted)
+                AudioControlsView()
+                Toggle("播报时压低音乐", isOn: $settings.duck)
+            }
+            Section("音色") {
+                Picker("声音", selection: $voiceID) {
+                    Text("自动优选中文").tag("")
+                    ForEach(Self.chineseVoices, id: \.identifier) { voice in
+                        Text(voice.name).tag(voice.identifier)
+                    }
+                }
+                VStack(alignment: .leading) {
+                    Text("语速")
+                    Slider(value: $voiceRate, in: 0.3...0.6)
+                        .tint(AppPalette.accent).accessibilityLabel("语速")
+                }
+                VStack(alignment: .leading) {
+                    Text("音调")
+                    Slider(value: $voicePitch, in: 0.7...1.4)
+                        .tint(AppPalette.accent).accessibilityLabel("音调")
+                }
+                Button { Speech.shared.test() } label: {
+                    Label("试听播报", systemImage: "play.circle")
+                }
+            }
+        }
+        .navigationTitle("导航语音").navigationBarTitleDisplayMode(.inline)
+        .tint(AppPalette.control).appListSurface()
+        .accessibilityIdentifier("settings.voice.workspace")
+    }
+}
+
+private struct AppAppearanceSettingsView: View {
+    @AppStorage("phone_appearance") private var phoneAppearance = 0
+
+    var body: some View {
+        Form {
+            Picker("手机外观", selection: $phoneAppearance) {
+                Text("跟随系统").tag(0)
+                Text("浅色").tag(1)
+                Text("深色").tag(2)
+            }
+            .pickerStyle(.inline)
+            .accessibilityIdentifier("device.appearance")
+        }
+        .navigationTitle("外观").navigationBarTitleDisplayMode(.inline)
+        .appListSurface()
     }
 }
 

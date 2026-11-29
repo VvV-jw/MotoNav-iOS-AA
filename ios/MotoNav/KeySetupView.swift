@@ -5,6 +5,7 @@ import SwiftUI
 /// 地图与天气服务配置页：Key 只保存在这台手机上。
 /// 缺少地图所需 Key 时自动提示；和风天气可选，保存后即可使用。
 struct KeySetupView: View {
+    var embedded = false
     @ObservedObject var settings = Settings.shared
     @Environment(\.dismiss) private var dismiss
     @State private var amapIn = Settings.shared.amapKey
@@ -13,8 +14,15 @@ struct KeySetupView: View {
     private var bundleID: String { Bundle.main.bundleIdentifier ?? "" }
 
     var body: some View {
-        NavigationView {
-            ScrollView {
+        Group {
+            if embedded { setupContents }
+            else { AppNavigationContainer { setupContents } }
+        }
+        .appScreen()
+    }
+
+    private var setupContents: some View {
+        ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     Text("高德用于搜索、导航、普通底图和卫星图；和风天气用于圆屏天气。请使用自己的服务账号 Key，只保存在这台手机上。")
                         .font(.subheadline).foregroundColor(ContentView.sub)
@@ -62,10 +70,8 @@ struct KeySetupView: View {
                 .padding(16)
             }
             .background(ContentView.bg.ignoresSafeArea())
-            .navigationTitle("Key 设置")
+            .navigationTitle("地图与天气")
             .navigationBarTitleDisplayMode(.inline)
-        }
-        .appScreen()
     }
 
     private func step(_ n: Int, _ t: String) -> some View {

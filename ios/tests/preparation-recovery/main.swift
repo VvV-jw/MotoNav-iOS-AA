@@ -64,6 +64,14 @@ check(coastStore.load() == coastCheckpoint, "Coast preparation restores its styl
 var coastWithRasterBuildings = coastCheckpoint
 coastWithRasterBuildings.buildings = true; coastWithRasterBuildings.buildingPreference = true
 check(!coastWithRasterBuildings.isValid(at: now), "Coast vector buildings are independent from raster building work")
+var gta6Checkpoint = checkpoint
+gta6Checkpoint.style = 14
+check(gta6Checkpoint.isValid(at: now) && gta6Checkpoint.styleName == "GTA6",
+      "GTA6 preparation retains its selected style")
+let gta6Store = PreparationRecoveryStore(url: base.appendingPathComponent("gta6-task.json"), now: { clock.get() })
+_ = gta6Store.begin(gta6Checkpoint); gta6Store.flushForTests()
+check(gta6Store.load() == gta6Checkpoint && !gta6Checkpoint.matches(source: 3, style: 13, buildingPreference: false),
+      "GTA6 preparation roundtrips without switching to coast")
 let encoded = try JSONEncoder().encode(checkpoint), text = String(decoding: encoded, as: UTF8.self)
 for field in ["latitudeFix", "routeProgress", "heading", "guidance", "ack", "speed", "simulation"] {
     check(!text.contains("\"\(field)\""), "checkpoint omits live navigation field \(field)")
@@ -81,13 +89,13 @@ invalid = checkpoint; invalid.points = [.init(lat: 31, lng: 121)]
 check(!invalid.isValid(at: now), "short route rejected")
 invalid = checkpoint; invalid.points = [PreparationRecoveryCheckpoint.Point](repeating: .init(lat: 31, lng: 121), count: 20_001)
 check(!invalid.isValid(at: now), "point bound")
-for style in Array(0...9) + [11, 12, 13] {
+for style in Array(0...9) + [11, 12, 13, 14] {
     var vectorCheckpoint = checkpoint; vectorCheckpoint.style = style
     check(vectorCheckpoint.isValid(at: now), "Each vector appearance can persist map preparation")
     vectorCheckpoint.buildings = true; vectorCheckpoint.buildingPreference = true
     check(!vectorCheckpoint.isValid(at: now), "Every vector appearance rejects raster-building preparation")
 }
-for style in [-1, 10, 14] {
+for style in [-1, 10, 15] {
     invalid = checkpoint; invalid.style = style
     check(!invalid.isValid(at: now), "Satellite or unsupported style cannot persist vector preparation")
 }

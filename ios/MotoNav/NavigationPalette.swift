@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Navigation and the rest of the phone share the same day/night surfaces.
-/// GTA keeps its yellow route accent; traffic-signal state colors are separate.
+/// Each route style keeps its own accent; traffic-signal state colors are separate.
 enum NavigationPalette {
     static let background = AppPalette.background
     static let surface = AppPalette.surface
@@ -10,7 +10,12 @@ enum NavigationPalette {
     static let secondary = AppPalette.secondary
     static let border = AppPalette.border
     static var accent: Color {
-        Settings.shared.theme == 2 ? AppPalette.adaptive(0x786700, 0xD6C74A) : AppPalette.accent
+        switch Settings.shared.theme {
+        case MapStylePolicy.gta5: return AppPalette.adaptive(0x786700, 0xD6C74A)
+        case MapStylePolicy.coast: return AppPalette.adaptive(0x006CAA, 0x48C8FF)
+        case MapStylePolicy.gta6: return AppPalette.adaptive(0xA43A67, 0xFD7EA9)
+        default: return AppPalette.accent
+        }
     }
     static let driveAccent = AppPalette.accent
     static let warning = AppPalette.warning

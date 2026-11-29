@@ -49,6 +49,7 @@ SCENES=(
   page-navigation-drive-muted-large-font page-navigation-independent-muted-large-font
   page-device-connected page-device-disconnected page-device-long-name-large-font
   page-device-sheet-ready page-device-sheet-searching page-device-sheet-disconnected
+  page-style-coast page-style-gta6
 )
 # Every normal production page is captured in both visual modes. The two
 # navigation night scenes already in the list retain their established names.
@@ -104,29 +105,34 @@ summary=json.loads(actual.stdout)
 if test_process.returncode:
     print('UI test result summary:',json.dumps(summary,ensure_ascii=False)[:12000],flush=True)
 assert test_process.returncode==0, 'UI tests failed; details saved in ui-tests-summary.json'
-assert summary['totalTestCount']==20, summary
+assert summary['totalTestCount']==24, summary
 assert summary['failedTests']==0, summary
 assert summary['skippedTests']==0, summary
-assert summary['passedTests']==20, summary
-print('PASS xcresult verified: 20 passed, 0 failed, 0 skipped.')
+assert summary['passedTests']==24, summary
+print('PASS xcresult verified: 24 passed, 0 failed, 0 skipped.')
 PY
-python3 - "$OUT" "$RUNTIME" <<'PY'
+python3 - "$OUT" "$RUNTIME" "$ROOT" <<'PY'
 from pathlib import Path
 import hashlib, json, struct, sys
 root=Path(sys.argv[1]); file=root/'manifest.json'; report=json.loads(file.read_text())
+repo=Path(sys.argv[3])
 scenes=[]
 for image in sorted(root.glob('page-*.png')):
     data=image.read_bytes(); assert data[:8]==b'\x89PNG\r\n\x1a\n'
     width,height=struct.unpack('>II',data[16:24])
     assert width>=1000 and height>width
     scenes.append({'scene':image.stem,'file':image.name,'width':width,'height':height,'bytes':len(data),'sha256':hashlib.sha256(data).hexdigest(),'syntheticInputs':True,'sdkPlaceholder':any(x in image.stem for x in ['planner-','navigation-'])})
-assert len(scenes)==103, len(scenes)
+assert len(scenes)==107, len(scenes)
 summary=json.loads((root/'ui-tests-summary.json').read_text())
-assert summary['totalTestCount']==summary['passedTests']==20 and summary['failedTests']==summary['skippedTests']==0
+assert summary['totalTestCount']==summary['passedTests']==24 and summary['failedTests']==summary['skippedTests']==0
 report.update({'runtime':sys.argv[2],'device':'iPhone 16 Pro Max','scenes':scenes,'uiInteractionTests':{'suite':'AppPagesUITests','tests':summary['totalTestCount'],'passed':summary['passedTests'],'failed':summary['failedTests'],'skipped':summary['skippedTests'],'result':'AppPagesUITests.xcresult','summary':'ui-tests-summary.json','scope':'Production SwiftUI controls with explicit test service adapters'}})
 readiness=json.loads((root/'capture-readiness.json').read_text())
-assert len(readiness['scenes'])==103 and all(x['frameAudit']['meaningfulBody'] and x['stableConsecutiveFrames']==2 for x in readiness['scenes'])
+assert len(readiness['scenes'])==107 and all(x['frameAudit']['meaningfulBody'] and x['stableConsecutiveFrames']==2 for x in readiness['scenes'])
 report['captureReadiness']='capture-readiness.json'
+report['previewSourceHashes']={name:hashlib.sha256((repo/name).read_bytes()).hexdigest() for name in [
+    'ios/previews/AppPagesAdapters.swift', 'ios/previews/AppPagesPreview.swift',
+    'ios/previews/AppPagesUITests.swift', 'ios/previews/create-app-pages-project.py',
+    'scripts/capture-app-pages.sh']}
 file.write_text(json.dumps(report,ensure_ascii=False,indent=2)+'\n')
-print('PASS native iOS page screenshots:',len(scenes),'scenes; 20 UI interaction tests.')
+print('PASS native iOS page screenshots:',len(scenes),'scenes; 24 UI interaction tests.')
 PY

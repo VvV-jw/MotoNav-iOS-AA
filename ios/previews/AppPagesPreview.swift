@@ -115,7 +115,9 @@ enum AppPageScenario {
         }
         Settings.shared.voiceMuted = scene.contains("muted")
         Settings.shared.nightMode = scene.contains("night") ? 2 : 1
-        if scene.contains("gta") { Settings.shared.theme = 2 }
+        if scene.contains("style-coast") { Settings.shared.theme = 13 }
+        else if scene.contains("style-gta6") { Settings.shared.theme = 14 }
+        else if scene.contains("gta") { Settings.shared.theme = 2 }
         if baseScene == "page-home-search-flow" { Settings.shared.amapKey = "UI_TEST_ONLY" }
         if scene.contains("home-bottom") {
             History.shared.add(.init(name: "测试目的地", address: "合成样本，不含个人位置", lat:30, lng:120))
@@ -211,7 +213,9 @@ struct AppPagesScene: View {
     @ObservedObject private var navi = NaviBridge.shared
     var body: some View {
         Group {
-            if scene.hasPrefix("page-journeys") {
+            if scene.hasPrefix("page-style-") {
+                NavigationStylePreviewHarness()
+            } else if scene.hasPrefix("page-journeys") {
                 JourneyListView { _ in }
             } else if scene.hasPrefix("page-vias-editor") {
                 ViaDraftPreviewHarness()
@@ -239,7 +243,7 @@ struct AppPagesScene: View {
             else if scene.hasPrefix("page-device-sheet") { MyRoundDeviceSheet(ble: BleLink.shared) }
             else {
                 VStack(spacing: 0) {
-                    ContentView(previewPage: scene.contains("display") ? 1 : scene.contains("voice") ? 2 : scene.contains("settings") || scene.contains("device") ? 3 : scene.contains("keys") ? 4 : 0, previewExpanded: scene.contains("home-bottom"))
+                    ContentView(previewPage: scene.contains("display") ? 1 : scene.contains("voice") ? 2 : scene.contains("device") ? 3 : scene.contains("settings") || scene.contains("keys") ? 4 : 0, previewExpanded: scene.contains("home-bottom"))
                     if scene.contains("home-active") {
                         Text("测试导航调用：开始 \(navi.startCount) · 停止 \(navi.stopCount)")
                             .font(.caption2).foregroundColor(ContentView.sub).accessibilityIdentifier("preview-navigation-counts")
@@ -247,6 +251,27 @@ struct AppPagesScene: View {
                 }
             }
         }.background(ContentView.bg)
+    }
+}
+
+private struct NavigationStylePreviewHarness: View {
+    @ObservedObject private var settings = Settings.shared
+    @ObservedObject private var ble = BleLink.shared
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 24) {
+                    NavigationStyleControls(settings: settings)
+                    Picker("昼夜配色", selection: $settings.nightMode) {
+                        Text("白天").tag(1)
+                        Text("夜间").tag(2)
+                    }.pickerStyle(.segmented).accessibilityIdentifier("style.preview.palette")
+                    Text("主题指令：\(ble.lastThemeCommand)")
+                        .font(.caption).accessibilityIdentifier("style.preview.command")
+                }.padding(20)
+            }.navigationTitle("导航风格")
+        }
     }
 }
 

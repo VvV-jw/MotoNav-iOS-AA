@@ -942,7 +942,7 @@ final class MapFeeder: ObservableObject {
                     let result = try GtaVectorMaps.build(f, cx: cx, cy: cy, shouldCancel: { token.isCancelled },
                         beforeDownload: {
                             if let pause = DispatchQueue.main.sync(execute: { self.networkPauseError() }) { throw pause }
-                        }, includeCoastAreas: style == MapStylePolicy.coast)
+                        }, includeCoastAreas: MapStylePolicy.usesAreaDetails(style))
                     bytes = result.bytes; type = Self.TYPE_CHUNK
                     info = "\(Settings.themeName(style))矢量路网，\(result.tiles) 瓦片"
                 } else if src == Self.SRC_AMAP {
@@ -1026,7 +1026,7 @@ final class MapFeeder: ObservableObject {
         if chunkDeliveryStartedAt != nil && BleLink.shared.bulkPending { return }
         chunkSentAt = now()
         if chunkDeliveryStartedAt == nil { chunkDeliveryStartedAt = chunkSentAt }
-        let type = chunkType, id = chunkId, coast = Settings.shared.theme == MapStylePolicy.coast
+        let type = chunkType, id = chunkId, coast = MapStylePolicy.usesAreaDetails(Settings.shared.theme)
         let buildings = BleLink.shared.buildingsSupported, compressed = BleLink.shared.rasterCompressionSupported
         let retainedWire = chunkWire.flatMap { $0.type == type && $0.id == id ? $0.bytes : nil }
         wireSerial += 1; let serial = wireSerial

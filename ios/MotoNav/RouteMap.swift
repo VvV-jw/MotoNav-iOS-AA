@@ -121,9 +121,7 @@ final class RouteMapDelegate: NSObject, MAMapViewDelegate {
             r.strokeColor = UIColor(white: Settings.shared.paletteNight ? 0.08 : 1.0, alpha: 0.98)
             r.lineWidth = 14
         case "sel", "nav":
-            r.strokeColor = Settings.shared.theme == 2
-                ? UIColor(red: 214.0 / 255, green: 199.0 / 255, blue: 74.0 / 255, alpha: 1)
-                : UIColor(red: 0.22, green: 0.48, blue: 0.70, alpha: 1)
+            r.strokeColor = Self.routeColor
             r.lineWidth = pl.title == "nav" ? 9 : 8
         case "ghost":
             r.strokeColor = UIColor(red: 1, green: 0.62, blue: 0.15, alpha: 0.95)
@@ -146,8 +144,24 @@ final class RouteMapDelegate: NSObject, MAMapViewDelegate {
             arrow.addLine(to: CGPoint(x: 22, y: 29))
             arrow.addLine(to: CGPoint(x: 8, y: 35))
             arrow.close()
-            (Settings.shared.theme == 2 ? UIColor(red: 214.0/255, green: 199.0/255, blue: 74.0/255, alpha: 1) : UIColor(red: 0.19, green: 0.40, blue: 0.60, alpha: 1)).setFill(); arrow.fill()
+            (MapStylePolicy.usesAreaDetails(Settings.shared.theme) || Settings.shared.theme == MapStylePolicy.gta5
+                ? Self.routeColor : UIColor(red: 0.19, green: 0.40, blue: 0.60, alpha: 1)).setFill(); arrow.fill()
             UIColor(white: 0.1, alpha: 0.8).setStroke(); arrow.lineWidth = 1.2; arrow.stroke()
+        }
+    }
+
+    private static var routeColor: UIColor {
+        switch Settings.shared.theme {
+        case MapStylePolicy.gta5:
+            return UIColor(red: 214.0 / 255, green: 199.0 / 255, blue: 74.0 / 255, alpha: 1)
+        case MapStylePolicy.coast:
+            return Settings.shared.paletteNight
+                ? UIColor(red: 72.0 / 255, green: 200.0 / 255, blue: 255.0 / 255, alpha: 1)
+                : UIColor(red: 49.0 / 255, green: 182.0 / 255, blue: 255.0 / 255, alpha: 1)
+        case MapStylePolicy.gta6:
+            return UIColor(red: 253.0 / 255, green: 126.0 / 255, blue: 169.0 / 255, alpha: 1)
+        default:
+            return UIColor(red: 0.22, green: 0.48, blue: 0.70, alpha: 1)
         }
     }
 

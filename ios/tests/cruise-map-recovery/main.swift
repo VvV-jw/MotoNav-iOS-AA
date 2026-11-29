@@ -99,7 +99,7 @@ let ble = BleLink.shared
 
 // Use the real controller for every theme, including the previously map-free
 // radar. Background state must not force vector data back through an SDK capture.
-for style in (0...12).filter({ $0 != MapStylePolicy.satellite }) {
+for style in (0...14).filter({ $0 != MapStylePolicy.satellite }) {
     resetBoundaries()
     Settings.shared.theme = style
     Settings.shared.buildings = true

@@ -52,4 +52,12 @@ check(MapStylePolicy.usesNativeRoadText(12) && MapStylePolicy.usesNativeRoadText
       "Floating and coast instructions use the same stable native text cell")
 check(!MapStylePolicy.usesNativeRoadText(2) && !MapStylePolicy.usesBuildings(13, enabled: true),
       "Existing GTA text and raster-only building preference stay unchanged")
-print("Device state, floating and coast navigation: \(checks) checks passed")
+check(MapStylePolicy.isValid(14) && MapStylePolicy.usesVector(14) && MapStylePolicy.usesNativeRoadText(14),
+      "GTA6 selects real vector maps with the stable native instruction cell")
+check(MapStylePolicy.usesAreaDetails(13) && MapStylePolicy.usesAreaDetails(14) &&
+      !MapStylePolicy.usesAreaDetails(12) && !MapStylePolicy.usesAreaDetails(2),
+      "Coast and GTA6 area geometry cannot affect existing floating or GTA5 data")
+check(MapStylePolicy.cacheKey(theme: 14, buildings: false) == "ofm-gta6-areas-v1" &&
+      MapStylePolicy.half(14) == 2400 && !MapStylePolicy.usesAmapCapture(14),
+      "GTA6 keeps its own full-extent offline vector identity")
+print("Device state, floating, coast and GTA6 navigation: \(checks) checks passed")

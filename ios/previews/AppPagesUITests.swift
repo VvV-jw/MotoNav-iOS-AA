@@ -3,15 +3,37 @@ import XCTest
 /// These exercise actual production SwiftUI buttons with disposable service
 /// adapters. Persistence/navigation correctness has separate production tests.
 final class AppPagesUITests: XCTestCase {
+    func testCoastAndGTA6StyleSelectionUsesRealSettingsCommands() {
+        let app = launch("page-style-coast")
+        let preview = app.images["display.style.preview"]
+        XCTAssertTrue(preview.waitForExistence(timeout: 5))
+        XCTAssertEqual(preview.label, "海岸导航 白天预览")
+        XCTAssertEqual(app.staticTexts["style.preview.command"].label, "主题指令：#t,13,1")
+        app.buttons["display.style"].tap()
+        app.buttons["GTA6"].tap()
+        XCTAssertEqual(preview.label, "GTA6 白天预览")
+        XCTAssertEqual(app.staticTexts["style.preview.command"].label, "主题指令：#t,14,1")
+        app.segmentedControls["style.preview.palette"].buttons["夜间"].tap()
+        XCTAssertEqual(preview.label, "GTA6 夜间预览")
+        XCTAssertEqual(app.staticTexts["style.preview.command"].label, "主题指令：#t,14,1")
+        app.buttons["display.style"].tap()
+        app.buttons["GTA5"].tap()
+        XCTAssertFalse(preview.exists)
+        XCTAssertEqual(app.staticTexts["style.preview.command"].label, "主题指令：#t,2,1")
+    }
+
     func testAudioVolumeAndPhysicalButtonSettings() {
-        var app = launch("page-voice")
+        var app = launch("page-device-connected")
+        selectTab("设置", app: app)
+        app.buttons["settings.voice"].tap()
         let volume = app.sliders["audio.navigation.volume"]
         XCTAssertTrue(volume.waitForExistence(timeout: 5))
         XCTAssertEqual(app.staticTexts["audio.navigation.volume.value"].label, "100%")
         volume.adjust(toNormalizedSliderPosition: 0.25)
         XCTAssertEqual(app.staticTexts["audio.navigation.volume.value"].label, "25%")
-        app.buttons["tab.device"].tap()
-        app.buttons["device.settings.open"].tap()
+        selectTab("圆屏", app: app)
+        reveal(app.buttons["device.music.open"], app: app)
+        app.buttons["device.music.open"].tap()
         let swap = app.switches["media.buttons.swap"]
         for _ in 0..<8 {
             if swap.exists && swap.isHittable { break }
@@ -20,11 +42,11 @@ final class AppPagesUITests: XCTestCase {
         XCTAssertTrue(swap.isEnabled && swap.isHittable)
         swap.tap()
         XCTAssertEqual(swap.value as? String, "1")
-        XCTAssertTrue(app.staticTexts["实体按键已同步"].exists)
+        XCTAssertTrue(app.staticTexts["按键已同步"].exists)
         swap.tap()
         XCTAssertEqual(swap.value as? String, "0")
-        app.buttons["device.detail.close"].tap()
-        app.buttons["tab.voice"].tap()
+        goBack(app)
+        selectTab("设置", app: app)
         XCTAssertEqual(app.staticTexts["audio.navigation.volume.value"].label, "25%")
         app = launch("page-voice-call")
         XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "audio.call.status").firstMatch.label, "正在通话")
@@ -32,22 +54,15 @@ final class AppPagesUITests: XCTestCase {
     }
     func testDayNightSwitchPreservesActiveNavigation() {
         let app = launch("page-home-active-muted")
-        app.buttons.matching(NSPredicate(format: "label == %@", "圆屏显示")).firstMatch.tap()
-        let picker = app.segmentedControls["palette.mode"]
-        for _ in 0..<8 {
-            if picker.exists && picker.isHittable { break }
-            app.swipeUp()
-        }
-        XCTAssertTrue(picker.isHittable)
-        picker.buttons["夜间"].tap()
+        selectTab("圆屏", app: app)
+        selectPicker("palette.mode", option: "夜间", app: app)
         XCTAssertEqual(app.staticTexts["preview-theme"].label, "夜间")
-        XCTAssertTrue(picker.isHittable)
-        picker.buttons["白天"].tap()
+        selectPicker("palette.mode", option: "白天", app: app)
         XCTAssertEqual(app.staticTexts["preview-theme"].label, "白天")
         XCTAssertEqual(app.staticTexts["preview-navigation-counts"].label, "测试导航调用：开始 0 · 停止 0")
-        app.buttons.matching(NSPredicate(format: "label == %@", "地图")).firstMatch.tap()
+        selectTab("导航", app: app)
         XCTAssertTrue(app.buttons["回到导航"].isHittable)
-        XCTAssertTrue(app.staticTexts["导航语音已静音"].exists)
+        XCTAssertTrue(app.buttons["navigation.resumeVoice"].exists)
     }
     private func launch(_ scene: String) -> XCUIApplication {
         continueAfterFailure = false
@@ -61,17 +76,56 @@ final class AppPagesUITests: XCTestCase {
         }
         return app
     }
+
+    private func selectTab(_ title: String, app: XCUIApplication) {
+        let tab = app.tabBars.buttons[title]
+        XCTAssertTrue(tab.waitForExistence(timeout: 5), "Missing native tab: \(title)")
+        XCTAssertTrue(tab.isHittable)
+        tab.tap()
+    }
+
+    private func reveal(_ element: XCUIElement, app: XCUIApplication) {
+        for _ in 0..<8 {
+            if element.exists && element.isHittable { return }
+            app.swipeUp()
+        }
+        XCTAssertTrue(element.exists && element.isHittable)
+    }
+
+    private func goBack(_ app: XCUIApplication) {
+        let back = app.navigationBars.buttons.element(boundBy: 0)
+        XCTAssertTrue(back.waitForExistence(timeout: 5))
+        back.tap()
+    }
+
+    private func recordScreen(_ name: String, app: XCUIApplication) {
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    private func selectPicker(_ identifier: String, option: String, app: XCUIApplication) {
+        let picker = app.descendants(matching: .any).matching(identifier: identifier).firstMatch
+        reveal(picker, app: app)
+        picker.tap()
+        let button = app.buttons[option]
+        if button.waitForExistence(timeout: 2) { button.tap() }
+        else {
+            let label = app.staticTexts[option]
+            XCTAssertTrue(label.waitForExistence(timeout: 5))
+            label.tap()
+        }
+    }
     func testMainTabsRemainReachable() {
         var app = launch("page-home-top")
-        for title in ["圆屏显示", "导航语音", "圆屏", "地图 Key", "地图"] {
-            let tab = app.buttons.matching(NSPredicate(format: "label == %@", title)).firstMatch
-            XCTAssertTrue(tab.isHittable, "Tab remains reachable: \(title)")
-            tab.tap()
+        for title in ["圆屏", "设置", "导航"] {
+            selectTab(title, app: app)
         }
         app = launch("page-home-cruising")
         var refreshes = 0
-        for title in ["地图", "圆屏显示", "导航语音", "圆屏", "地图 Key", "地图"] {
-            app.buttons.matching(NSPredicate(format: "label == %@", title)).firstMatch.tap()
+        for title in ["导航", "圆屏", "设置", "导航"] {
+            selectTab(title, app: app)
             let refresh = app.buttons["cruise.map.refresh"]
             XCTAssertTrue(refresh.isHittable, "Cruise refresh remains reachable: \(title)")
             XCTAssertTrue(refresh.isEnabled, "Active map transfer must remain recoverable")
@@ -88,7 +142,11 @@ final class AppPagesUITests: XCTestCase {
                 XCTAssertTrue(currentMapRefresh.isHittable)
                 currentMapRefresh.tap(); refreshes += 1
                 XCTAssertEqual(app.staticTexts["cruise.map.refresh.message"].label, "测试路网刷新请求：\(refreshes)")
-                XCTAssertTrue(app.buttons["断开"].exists, "Refreshing must preserve the display connection")
+                app.swipeDown()
+                app.buttons["device.connection.open"].tap()
+                XCTAssertTrue(app.buttons["device.sheet.search"].label.contains("断开"),
+                    "Refreshing must preserve the display connection")
+                goBack(app)
             }
         }
         app.buttons["home.panel.toggle"].tap()
@@ -135,8 +193,9 @@ final class AppPagesUITests: XCTestCase {
     func testLargeFontBottomTabsRemainReachable() {
         for scene in ["page-home-large-font", "page-home-cruising-large-font"] {
             let app = launch(scene)
-            XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label == %@", "圆屏显示")).firstMatch.isHittable)
-            XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label == %@", "地图 Key")).firstMatch.isHittable)
+            for title in ["导航", "圆屏", "设置"] {
+                XCTAssertTrue(app.tabBars.buttons[title].isHittable)
+            }
             if scene.contains("cruising") {
                 XCTAssertTrue(app.buttons["cruise.map.refresh"].isHittable)
                 XCTAssertTrue(app.buttons["home.panel.toggle"].isHittable)
@@ -209,9 +268,8 @@ final class AppPagesUITests: XCTestCase {
 
     func testMutedHomeRestoresVoiceInPlace() {
         let app = launch("page-home-active-muted")
-        XCTAssertTrue(app.staticTexts["导航语音已静音"].exists)
+        XCTAssertTrue(app.buttons["navigation.resumeVoice"].exists)
         app.buttons["navigation.resumeVoice"].tap()
-        XCTAssertTrue(app.staticTexts["导航语音播报已开启"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["navigation.resumeVoice"].exists)
         XCTAssertTrue(app.buttons["回到导航"].exists)
         XCTAssertEqual(app.staticTexts["preview-navigation-counts"].label, "测试导航调用：开始 0 · 停止 0")
@@ -225,10 +283,10 @@ final class AppPagesUITests: XCTestCase {
             let home = app.buttons["navigation.home"]
             XCTAssertTrue(home.waitForExistence(timeout: 5))
             home.tap()
-            XCTAssertTrue(app.staticTexts["导航继续运行中"].waitForExistence(timeout: 5))
-            XCTAssertTrue(app.staticTexts["导航语音已静音"].exists)
+            XCTAssertTrue(app.staticTexts["导航中"].waitForExistence(timeout: 5))
+            XCTAssertTrue(app.buttons["navigation.resumeVoice"].exists)
         }
-        app.buttons["tab.device"].tap()
+        selectTab("圆屏", app: app)
         let refresh = app.buttons["map.current.refresh"]
         for _ in 0..<6 {
             if refresh.exists && refresh.isHittable { break }
@@ -237,7 +295,7 @@ final class AppPagesUITests: XCTestCase {
         XCTAssertTrue(refresh.isHittable)
         refresh.tap()
         XCTAssertEqual(app.staticTexts["map.current.refresh.message"].label, "测试路网刷新请求：1")
-        XCTAssertTrue(app.staticTexts["导航继续运行中"].exists)
+        XCTAssertTrue(app.staticTexts["导航中"].exists)
         XCTAssertEqual(app.staticTexts["preview-navigation-counts"].label, "测试导航调用：开始 0 · 停止 0")
     }
 
@@ -260,8 +318,8 @@ final class AppPagesUITests: XCTestCase {
         let result = app.buttons.containing(.staticText, identifier: "测试目的地").firstMatch
         XCTAssertTrue(result.waitForExistence(timeout: 5)); result.tap()
         let picker = app.segmentedControls["home.travelMode"]
-        XCTAssertTrue(picker.buttons["摩托车 SDK"].exists)
-        XCTAssertTrue(picker.buttons["驾车 SDK"].exists)
+        XCTAssertTrue(picker.buttons["摩托车"].exists)
+        XCTAssertTrue(picker.buttons["汽车"].exists)
         XCTAssertTrue(app.textFields["sdk.motorcycle.plate"].waitForExistence(timeout: 5))
         XCTAssertEqual(app.webViews.count, 0, "SDK planning never opens the old web route flow")
         XCTAssertTrue(app.staticTexts["目的地：测试目的地"].exists)
@@ -281,40 +339,111 @@ final class AppPagesUITests: XCTestCase {
         XCTAssertTrue(app.buttons["navigation.overview"].exists)
     }
 
-    func testRoundDeviceSheetSearchAndStopUseLiveState() {
+    func testRoundDeviceConnectionSearchAndStopUseLiveState() {
         let app = launch("page-device-connected")
         XCTAssertEqual(app.staticTexts["device.name"].label, "MotoNav-测试圆屏")
         let power = app.descendants(matching: .any).matching(identifier: "device.battery").firstMatch
-        XCTAssertTrue(power.label.contains("83%"))
-        app.buttons["device.connect"].tap()
-        XCTAssertTrue(app.buttons["device.sheet.done"].waitForExistence(timeout: 5))
-        XCTAssertEqual(app.staticTexts["device.sheet.connection"].label, "已连接")
+        XCTAssertEqual(power.value as? String, "83%")
+        app.buttons["device.connection.open"].tap()
+        let status = app.descendants(matching: .any).matching(identifier: "device.sheet.connection").firstMatch
+        XCTAssertTrue(status.waitForExistence(timeout: 5))
+        XCTAssertTrue(status.label.contains("已连接"))
         app.buttons["device.sheet.search"].tap()
-        XCTAssertEqual(app.staticTexts["device.sheet.connection"].label, "未连接")
+        XCTAssertTrue(status.label.contains("未连接"))
         app.buttons["device.sheet.search"].tap()
-        XCTAssertEqual(app.staticTexts["device.sheet.connection"].label, "正在寻找圆屏")
+        XCTAssertTrue(status.label.contains("正在寻找圆屏"))
         XCTAssertEqual(app.buttons["device.sheet.search"].label, "停止搜索")
         app.buttons["device.sheet.search"].tap()
-        XCTAssertEqual(app.staticTexts["device.sheet.connection"].label, "未连接")
-        app.buttons["device.sheet.done"].tap()
-        XCTAssertTrue(app.buttons["tab.map"].isHittable)
-        XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "device.battery").firstMatch.label.contains("83%"))
+        XCTAssertTrue(status.label.contains("未连接"))
+        goBack(app)
+        XCTAssertTrue(app.tabBars.buttons["导航"].isHittable)
+        XCTAssertNotEqual(app.descendants(matching: .any).matching(identifier: "device.battery").firstMatch.value as? String, "83%")
     }
 
     func testDeviceSettingsAndNotificationsRemainReachable() {
         let app = launch("page-device-connected")
-        app.buttons["device.settings.open"].tap()
-        XCTAssertTrue(app.segmentedControls["device.appearance"].waitForExistence(timeout: 5))
-        app.buttons["device.detail.close"].tap()
-        for _ in 0..<6 {
-            if app.buttons["device.notifications.open"].isHittable { break }
-            app.swipeUp()
-        }
+        reveal(app.buttons["device.notifications.open"], app: app)
         app.buttons["device.notifications.open"].tap()
         XCTAssertTrue(app.buttons["notifications.preview.test"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["notifications.preview.test"].isEnabled)
-        app.buttons["device.detail.close"].tap()
-        app.buttons["tab.keys"].tap()
-        XCTAssertTrue(app.staticTexts["Key 设置"].waitForExistence(timeout: 5))
+        goBack(app)
+        selectTab("设置", app: app)
+        app.buttons["settings.maps"].tap()
+        XCTAssertTrue(app.navigationBars["地图与天气"].waitForExistence(timeout: 5))
+    }
+
+    func testInitialMapHasExactlyThreePrimaryDestinations() {
+        let app = launch("page-home-top")
+        XCTAssertTrue(app.textFields["home.search"].isHittable)
+        XCTAssertEqual(app.tabBars.buttons.count, 3)
+        for title in ["导航", "圆屏", "设置"] {
+            XCTAssertTrue(app.tabBars.buttons[title].isHittable)
+        }
+        XCTAssertFalse(app.tabBars.buttons["圆屏显示"].exists)
+        XCTAssertFalse(app.tabBars.buttons["导航语音"].exists)
+        XCTAssertFalse(app.tabBars.buttons["地图 Key"].exists)
+        recordScreen("three-tabs-map-home", app: app)
+    }
+
+    func testUnifiedDeviceControlsAndReturnNavigation() {
+        let app = launch("page-device-connected")
+        XCTAssertEqual(app.staticTexts.matching(identifier: "device.name").count, 1)
+        XCTAssertFalse(app.buttons["device.display.open"].exists)
+        XCTAssertFalse(app.buttons["device.settings.open"].exists)
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "display.style").firstMatch.exists)
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "palette.mode").firstMatch.exists)
+        recordScreen("round-screen-unified-workspace", app: app)
+        app.buttons["device.adjustments.open"].tap()
+        XCTAssertTrue(app.switches["display.brightness.auto"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "display.rotation").firstMatch.exists)
+        recordScreen("round-screen-direction-brightness", app: app)
+        goBack(app)
+        app.buttons["device.elements.open"].tap()
+        XCTAssertTrue(app.switches["路程进度环"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.switches["显示地图"].exists)
+        recordScreen("round-screen-navigation-elements", app: app)
+        goBack(app)
+        reveal(app.buttons["device.music.open"], app: app)
+        app.buttons["device.music.open"].tap()
+        XCTAssertTrue(app.switches["media.buttons.swap"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.switches["逐句歌词"].exists)
+        recordScreen("round-screen-music-buttons", app: app)
+        goBack(app)
+        reveal(app.buttons["device.refresh.open"], app: app)
+        app.buttons["device.refresh.open"].tap()
+        XCTAssertTrue(app.switches["快速刷屏"].waitForExistence(timeout: 5))
+        recordScreen("round-screen-refresh", app: app)
+        goBack(app)
+        XCTAssertTrue(app.navigationBars["圆屏"].exists)
+        XCTAssertEqual(app.tabBars.buttons.count, 3)
+    }
+
+    func testGeneralSettingsHierarchyReturnsWithoutDuplicateAccessoryControls() {
+        let app = launch("page-settings-top")
+        XCTAssertTrue(app.navigationBars["设置"].waitForExistence(timeout: 5))
+        for identifier in ["settings.voice", "settings.offline", "settings.maps", "settings.appearance", "settings.diagnostics"] {
+            XCTAssertTrue(app.buttons[identifier].exists)
+        }
+        XCTAssertFalse(app.buttons["device.elements.open"].exists)
+        recordScreen("general-settings-root", app: app)
+        app.buttons["settings.appearance"].tap()
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "device.appearance").firstMatch.waitForExistence(timeout: 5))
+        recordScreen("general-settings-appearance", app: app)
+        goBack(app)
+        app.buttons["settings.voice"].tap()
+        XCTAssertTrue(app.sliders["audio.navigation.volume"].waitForExistence(timeout: 5))
+        recordScreen("general-settings-voice", app: app)
+        goBack(app)
+        app.buttons["settings.offline"].tap()
+        XCTAssertTrue(app.navigationBars["离线地图"].waitForExistence(timeout: 5))
+        recordScreen("general-settings-offline-maps", app: app)
+        goBack(app)
+        app.buttons["settings.maps"].tap()
+        XCTAssertTrue(app.navigationBars["地图与天气"].waitForExistence(timeout: 5))
+        recordScreen("general-settings-map-weather", app: app)
+        goBack(app)
+        XCTAssertTrue(app.navigationBars["设置"].exists)
+        selectTab("圆屏", app: app)
+        XCTAssertTrue(app.buttons["device.adjustments.open"].waitForExistence(timeout: 5))
     }
 }

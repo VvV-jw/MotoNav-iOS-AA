@@ -28,7 +28,7 @@ struct HomeMapView: View {
                     VStack(spacing: 12) {
                         Image(systemName: "map").font(.system(size: 38, weight: .light))
                         Text("设置地图 Key 后显示地图").font(.headline)
-                        Text("可在下方地图 Key 入口配置；已有收藏、行程和导入入口仍可查看。")
+                        Text("请前往设置中的“地图与天气”填写地图 Key。")
                             .font(.caption).multilineTextAlignment(.center)
                     }.foregroundColor(AppPalette.secondary).padding(28)
                 }
