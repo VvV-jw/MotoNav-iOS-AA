@@ -395,8 +395,8 @@ private struct NavigationStylePreview: View {
 
     var body: some View {
         Image((theme == MapStylePolicy.gta6 ? "NavigationGTA6" : "NavigationCoast") + (night ? "Night" : "Day"))
-            .resizable().scaledToFit()
             .interpolation(.high)
+            .resizable().scaledToFit()
             .frame(maxWidth: 156)
             .clipShape(Circle())
             .frame(maxWidth: .infinity)
