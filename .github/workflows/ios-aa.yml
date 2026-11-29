@@ -25,7 +25,7 @@ jobs:
   unsigned-ipa:
     if: ${{ !inputs.regression_only }}
     runs-on: macos-15
-    timeout-minutes: 45
+    timeout-minutes: 75
     env:
       COCOAPODS_DISABLE_STATS: 'true'
     steps:
