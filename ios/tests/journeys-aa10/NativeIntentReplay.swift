@@ -37,7 +37,7 @@ final class NativeHomeIntentHarness {
     let search = NativeIntentSearchAdapter()
     var homeTravelMode = 2, homePanelExpanded = false, page = 0
     var dest: SearchService.Place? = .init(name: "原驾车目的地", address: "", lat: 30, lng: 120)
-    var query = "原驾车目的地", addingVia = true, shareStatus = ""
+    var query = "原驾车目的地", shareStatus = ""
     var showCruiseNavigationAlert = false, keyboardHideCount = 0
     var keyMissing = false, keyChecks = 0, keyPrompts = 0, cancelImportCount = 0
     func hideKeyboard() { keyboardHideCount += 1 }
@@ -70,18 +70,20 @@ func runNativeIntentRegression() -> Int {
     let point = JourneyPoint(name: "新摩托目的地", lat: 30.3, lng: 120.3)
     let journey = SavedJourney(name: "测试摩托行程", mode: .motorcycle, destination: point, vias: [], avoidHighway: true)
     let home = NativeHomeIntentHarness()
+    home.page = 3
     let oldDestination = home.dest, oldQuery = home.query
     home.useSavedJourney(journey)
     verify(home.navi.journeyCalls == 1, "saved selection requests its SDK owner exactly once")
+    verify(home.page == 0 && home.homePanelExpanded, "saved selection returns to the expanded home planner")
     verify(home.homeTravelMode == 2 && home.navi.travelMode == .drive, "rejected motorcycle selection cannot relabel an old driving candidate")
-    verify(home.dest == oldDestination && home.query == oldQuery && home.addingVia, "rejected saved journey keeps the original displayed destination and edit context")
+    verify(home.dest == oldDestination && home.query == oldQuery, "rejected saved journey keeps the original displayed destination")
     verify(home.navi.routeReady && home.search.clearCount == 0, "rejection does not silently replace the retained candidate or its search")
     verify(home.shareStatus.contains("尚未切换") && home.shareStatus.contains(home.navi.recoveryStatus), "rejection clearly explains why selection was not installed")
     verify(!home.showCruiseNavigationAlert && home.keyboardHideCount == 0, "idle selection does not present a cruise alert")
     home.navi.acceptJourney = true
     home.useSavedJourney(journey)
     verify(home.homeTravelMode == 0 && home.navi.travelMode == .motorcycle, "accepted SDK mode and selected UI mode publish together")
-    verify(home.dest?.name == point.name && home.query == point.name && !home.addingVia, "accepted saved itinerary publishes its actual destination")
+    verify(home.dest?.name == point.name && home.query == point.name, "accepted saved itinerary publishes its actual destination")
     verify(home.search.clearCount == 1 && home.shareStatus.isEmpty, "successful installation clears obsolete search/error state once")
     let withoutKey = NativeHomeIntentHarness(); withoutKey.keyMissing = true
     withoutKey.useSavedJourney(journey)
@@ -108,8 +110,8 @@ func runNativeIntentRegression() -> Int {
             "cruising \(action) preserves the cruise and retained route")
         verify(cruising.dest == oldDestination && cruising.query == oldQuery && cruising.homeTravelMode == 2,
             "cruising \(action) preserves the displayed destination and mode")
-        verify(cruising.page == 3 && !cruising.homePanelExpanded && cruising.addingVia &&
-               cruising.shareStatus == "保留原会话提示", "cruising \(action) preserves edit context")
+        verify(cruising.page == 3 && !cruising.homePanelExpanded &&
+               cruising.shareStatus == "保留原会话提示", "cruising \(action) preserves planner context")
         verify(cruising.navi.journeyCalls == 0 && cruising.navi.recoveryCalls == 0 &&
                cruising.search.clearCount == 0, "cruising \(action) never requests route replacement")
         verify(cruising.keyChecks == 0 && cruising.keyPrompts == 0 && cruising.cancelImportCount == 0,
