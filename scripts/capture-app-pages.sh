@@ -17,7 +17,7 @@ trap cleanup EXIT
 xcrun simctl boot "$DEVICE"
 python3 - "$DEVICE" <<'PY'
 import subprocess, sys
-subprocess.run(['xcrun','simctl','bootstatus',sys.argv[1],'-b'],check=True,timeout=240)
+subprocess.run(['xcrun','simctl','bootstatus',sys.argv[1],'-b'],check=True,timeout=600)
 PY
 xcrun simctl status_bar "$DEVICE" override --time '9:41' --dataNetwork wifi --wifiMode active --wifiBars 3 --batteryState charged --batteryLevel 100
 python3 - "$PROJECT" "$DEVICE" "$DERIVED" <<'PY'

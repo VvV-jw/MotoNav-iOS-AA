@@ -34,7 +34,7 @@ trap cleanup EXIT
 xcrun simctl boot "$DEVICE"
 python3 - "$DEVICE" <<'PY'
 import subprocess,sys
-subprocess.run(['xcrun','simctl','bootstatus',sys.argv[1],'-b'],check=True,timeout=240)
+subprocess.run(['xcrun','simctl','bootstatus',sys.argv[1],'-b'],check=True,timeout=600)
 PY
 xcrun simctl install "$DEVICE" "$APP"
 xcrun simctl launch "$DEVICE" local.motonav.text-image-regression
