@@ -163,7 +163,7 @@ def main():
         default: false""", "Cloud build must be manual only; native captures default to enabled"
     assert workflow.count("if: ${{ inputs.capture_native_pages }}") == 4
     assert "contents: read" in workflow and "contents: write" not in workflow
-    assert "runs-on: macos-15" in workflow and "persist-credentials: false" in workflow
+    assert "runs-on: macos-15-intel" in workflow and "persist-credentials: false" in workflow
     job_configuration = workflow.split("\n    steps:", 1)[0]
     assert "${{ runner." not in job_configuration, "Runner context is unavailable in job-level env"
     build_step = workflow.split("      - name: Build unsigned iPhone IPA\n", 1)[1].split("\n      - name:", 1)[0]
@@ -185,7 +185,7 @@ def main():
     assert "embedded.mobileprovision" in builder and "_CodeSignature" in builder
     print(json.dumps({"staticValidation": "PASS", "version": expected, "build": expected_build,
                       "compiledSwiftSources": compiled, "swiftTestEntrypoints": len(swift_tests),
-                      "workflow": "manual macos-15, read-only, unsigned IPA artifacts"}, ensure_ascii=False))
+                      "workflow": "manual macos-15-intel, read-only, unsigned IPA artifacts"}, ensure_ascii=False))
 
 
 if __name__ == "__main__":
