@@ -1,6 +1,18 @@
 import Foundation
 var checks = 0
 func check(_ truth: Bool, _ reason: String) { precondition(truth, reason); checks += 1 }
+check(MusicArtworkTransferPolicy.side(maxWrite: 266) == 64, "266-byte writes preserve full artwork")
+check(MusicArtworkTransferPolicy.partCount(side: 64, maxWrite: 266) == 32, "full artwork fits 32 packets")
+check(MusicArtworkTransferPolicy.side(maxWrite: 265) == 63, "one byte below full-size capacity scales down")
+check(MusicArtworkTransferPolicy.side(maxWrite: 244) == 61, "244-byte writes use the largest compatible cover")
+check(MusicArtworkTransferPolicy.side(maxWrite: 182) == 52, "182-byte writes use the largest compatible cover")
+check(MusicArtworkTransferPolicy.side(maxWrite: 154) == 48, "minimum 48-pixel cover fits exactly")
+check(MusicArtworkTransferPolicy.side(maxWrite: 153) == 47, "smaller negotiated writes still produce valid artwork")
+check(MusicArtworkTransferPolicy.side(maxWrite: 73) == nil, "unreadably small cover uses the placeholder")
+check(MusicArtworkTransferPolicy.partCount(side: 52, maxWrite: 182) == 32,
+      "scaled 52-pixel cover fits 32 packets")
+check(MusicArtworkTransferPolicy.partCount(side: 64, maxWrite: 265) == nil,
+      "oversized cover is rejected before queueing")
 func packet(_ field: UInt8, _ revision: UInt16, _ data: Data, part: UInt8 = 0, count: UInt8 = 1, gen: UInt32 = 1, partial: Bool = false) -> Data {
     Data([0xa6] + (0..<4).map { UInt8(truncatingIfNeeded: gen >> ($0 * 8)) } + [UInt8(truncatingIfNeeded: revision), UInt8(revision >> 8), field, part, count, partial ? 1 : 0]) + data
 }

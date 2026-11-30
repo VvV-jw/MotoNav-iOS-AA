@@ -11,12 +11,11 @@ struct ContentView: View {
     @ObservedObject var ble = BleLink.shared
     @ObservedObject var navi = NaviBridge.shared
     @ObservedObject var independent = WebMotorSession.shared
-    @ObservedObject var search = SearchService.shared
+    private let search = SearchService.shared
     @ObservedObject var settings = Settings.shared
     @ObservedObject var weather = Weather.shared
     @ObservedObject var map = MapFeeder.shared
-    @ObservedObject var history = History.shared
-    @ObservedObject var favorites = Favorites.shared
+    private let favorites = Favorites.shared
     @State private var page = 0
     @State private var homeTravelMode = 2 // 0 motorcycle SDK, 2 driving SDK; the selected mode is explicit.
     @State private var homePanelExpanded = false
@@ -24,6 +23,10 @@ struct ContentView: View {
     @State private var homeMapOblique = false
     @State private var pickedPlace: SearchService.Place?
     @State private var routePreferencesExpanded = false
+    @State private var showSearch = false
+    @State private var searchSeed = ""
+    @State private var searchNearby: SearchService.Place?
+    @State private var homeOverviewRequest = UUID()
     @ObservedObject private var homeLocation = LocationService.shared
     @State private var showRides = false
     @State private var showJourneyList = false
@@ -40,7 +43,6 @@ struct ContentView: View {
     @State private var shareStatus = ""
     @State private var cruiseNote = ""
     @State private var showCruiseNavigationAlert = false
-    @State private var addingVia = false               // 正在搜途经点
 
     #if !MOTONAV_SCREENSHOTS
     @State private var showGPXImporter = false
@@ -53,13 +55,15 @@ struct ContentView: View {
     @State private var previewVoice = false
     /// Only the disposable simulator host can select an initial tab. The shipping
     /// target never defines this compilation flag or reads screenshot arguments.
-    init(previewPage: Int = 0, previewDestination: SearchService.Place? = nil, previewTravelMode: Int = 0, previewExpanded: Bool = false) {
+    init(previewPage: Int = 0, previewDestination: SearchService.Place? = nil, previewTravelMode: Int = 0,
+         previewExpanded: Bool = false, previewPlace: SearchService.Place? = nil) {
         _page = State(initialValue: previewPage == 1 ? 3 : previewPage == 2 ? 4 : min(4, max(0, previewPage)))
         _previewVoice = State(initialValue: previewPage == 2)
         _dest = State(initialValue: previewDestination)
         _query = State(initialValue: previewDestination?.name ?? "")
         _homePanelExpanded = State(initialValue: previewDestination != nil || previewExpanded)
         _homeTravelMode = State(initialValue: previewTravelMode)
+        _pickedPlace = State(initialValue: previewPlace)
     }
     #endif
 
@@ -107,6 +111,12 @@ struct ContentView: View {
                 onApply: { navi.applyVias($0, ticket: viaEditTicket) }, onCancel: { navi.cancelViaEditing(ticket: viaEditTicket) })
         }
         .sheet(isPresented: $showRides) { AppNavigationContainer { RideHistoryView() } }
+        .fullScreenCover(isPresented: $showSearch) {
+            HomeSearchWorkspace(initialQuery: searchSeed, nearby: searchNearby,
+                routeEnabled: !routeSwitchBlocked,
+                onSelect: { point in previewPlace(point) },
+                onRoute: { point in choose(point) })
+        }
         .fullScreenCover(isPresented: $showNavi) { NaviScreen() }
         #if !MOTONAV_SCREENSHOTS
         .fileImporter(isPresented: $showGPXImporter,
@@ -214,29 +224,46 @@ struct ContentView: View {
         GeometryReader { geometry in
             ZStack(alignment: .top) {
                 HomeMapView(destination: pickedPlace ?? dest, centerRequest: homeCenterRequest,
-                    active: page == 0 && !showNavi, oblique: homeMapOblique,
+                    active: page == 0 && !showNavi && !showSearch, oblique: homeMapOblique,
                     routes: pickedPlace == nil ? navi.routeOptions : [],
                     sharedRoute: pickedPlace == nil ? navi.shareRoute : nil,
                     selectedRoute: navi.selectedRouteID,
                     viaPoints: pickedPlace == nil ? navi.vias.map { .init(name: $0.name, lat: $0.lat, lng: $0.lng) } : [],
-                    bottomInset: homePanelExpanded ? geometry.size.height * 0.53 : 240,
+                    topInset: dest != nil && pickedPlace == nil ? 210 : 190,
+                    bottomInset: mapPanelHeight(in: geometry.size.height),
+                    overviewRequest: homeOverviewRequest,
                     selectRoute: { id in
                         guard !navigationBlockedByCruise(), !routeSwitchBlocked else { return }
                         navi.select(routeID: id)
                     }) { place in pickOnMap(place) }
                     .ignoresSafeArea(edges: .top)
-                VStack(spacing: 12) {
-                    homeSearchBar
+                VStack(spacing: 10) {
+                    if dest != nil && pickedPlace == nil { routeEndpointHeader }
+                    else { homeSearchBar }
                     HStack(alignment: .top) {
-                        Button { page = 3 } label: {
-                            Label(ble.isReady ? "圆屏已连接" : "连接圆屏", systemImage: ble.isReady ? "link" : "antenna.radiowaves.left.and.right")
-                                .font(.subheadline.weight(.medium)).padding(.horizontal, 14).frame(minHeight: 44)
-                                .foregroundStyle(ble.isReady ? AppPalette.success : AppPalette.accent)
-                        }.buttonStyle(.plain)
-                            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
-                            .accessibilityIdentifier("home.device")
+                        if pickedPlace == nil && dest == nil {
+                            Button { page = 3 } label: {
+                                Label(ble.isReady ? "圆屏已连接" : "连接圆屏", systemImage: ble.isReady ? "link" : "antenna.radiowaves.left.and.right")
+                                    .font(.subheadline.weight(.medium)).padding(.horizontal, 12).frame(minHeight: 40)
+                                    .foregroundStyle(ble.isReady ? AppPalette.success : AppPalette.accent)
+                            }.buttonStyle(.plain)
+                                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+                                .accessibilityIdentifier("home.device")
+                        } else if pickedPlace == nil {
+                            Button { routePreferencesExpanded = true } label: {
+                                Label("偏好", systemImage: "slider.horizontal.3")
+                                    .font(.subheadline.weight(.medium)).padding(.horizontal, 12).frame(minHeight: 40)
+                            }.buttonStyle(.plain)
+                                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+                                .accessibilityIdentifier("home.route.preferences")
+                        }
                         Spacer()
                         VStack(spacing: 8) {
+                            if dest != nil && pickedPlace == nil {
+                                Button { homeOverviewRequest = UUID() } label: {
+                                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                                }.accessibilityLabel("查看完整路线").accessibilityIdentifier("home.route.overview")
+                            }
                             Button { homeLocation.start(); homeCenterRequest = UUID() } label: {
                                 Image(systemName: "location.fill")
                             }.accessibilityLabel("回到当前位置").accessibilityIdentifier("home.locate")
@@ -253,133 +280,211 @@ struct ContentView: View {
                 }.padding(.horizontal, 12).padding(.top, 8).padding(.bottom, 8)
             }
         }
+        .sheet(isPresented: $routePreferencesExpanded) {
+            AppNavigationContainer {
+                Form {
+                    Section("路线偏好") {
+                        Toggle("不走高速", isOn: $settings.avoidHighway)
+                            .tint(AppPalette.control)
+                            .disabled(routeSwitchBlocked)
+                            .onChange(of: settings.avoidHighway) { _ in navi.replanForPreferenceChange() }
+                    }
+                    if homeTravelMode == 0 {
+                        Section("摩托车") { motorcycleConfiguration }
+                    }
+                    if navi.shareRoute == nil {
+                        Section {
+                            if navi.routeReady, let destination = navi.journeyDestination {
+                                SaveJourneyButton(mode: navi.travelMode, destination: destination,
+                                    vias: navi.vias.map { .init(name: $0.name, lat: $0.lat, lng: $0.lng) },
+                                    avoidHighway: settings.avoidHighway)
+                            }
+                        }
+                    }
+                    if homeTravelMode == 0 {
+                        Section {
+                            Text("摩托车算路需高德账号开通权限；未开通可导入高德分享路线或 GPX。")
+                                .font(.footnote).foregroundStyle(AppPalette.secondary)
+                        }
+                    }
+                }
+                .navigationTitle("路线偏好").navigationBarTitleDisplayMode(.inline)
+                .appListSurface()
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("完成") { routePreferencesExpanded = false }
+                    }
+                }
+            }
+        }
     }
 
     private var homeSearchBar: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "magnifyingglass").foregroundColor(Self.sub)
-            TextField(addingVia ? "搜索途经点" : "搜索地点、地址", text: $query)
-                .textFieldStyle(.plain).submitLabel(.search)
-                .onSubmit { performHomeSearch() }
-                .onChange(of: query) { search.queryChanged($0) }
-                .onTapGesture { homePanelExpanded = true }
-                .accessibilityIdentifier("home.search")
-            if !query.isEmpty {
-                Button { query = ""; search.clear() } label: { Image(systemName: "xmark.circle.fill").frame(width: 44, height: 44) }
-                    .buttonStyle(.plain).foregroundColor(Self.sub).accessibilityLabel("清除搜索文字")
-            }
-            Button { performHomeSearch() } label: {
-                Image(systemName: "magnifyingglass.circle.fill").font(.title2).frame(width: 44, height: 44)
-            }.accessibilityLabel("搜索").accessibilityIdentifier("home.search.submit")
-        }.padding(.horizontal, 14).padding(.vertical, 3)
+        Button { openSearch() } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "magnifyingglass").font(.system(size: 20, weight: .medium))
+                Text("搜索地点、地址").font(.body)
+                Spacer()
+                Image(systemName: "arrow.up.right").font(.system(size: 15, weight: .semibold))
+            }.foregroundStyle(AppPalette.secondary).padding(.horizontal, 16).frame(minHeight: 54)
+        }.buttonStyle(.plain)
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
-            .shadow(color: .black.opacity(0.08), radius: 8, y: 2)
-            .foregroundColor(AppPalette.text)
+            .shadow(color: .black.opacity(0.06), radius: 6, y: 2)
+            .accessibilityIdentifier("home.search.open")
     }
 
-    private func performHomeSearch() {
-        hideKeyboard(); homePanelExpanded = true; pickedPlace = nil
-        if !needAmapKey() { search.search(query) }
+    private var routeEndpointHeader: some View {
+        VStack(spacing: 10) {
+            HStack(spacing: 12) {
+                Button { clearDestination() } label: {
+                    Image(systemName: "chevron.left").font(.system(size: 18, weight: .semibold)).frame(width: 34, height: 48)
+                }.buttonStyle(.plain).accessibilityLabel("返回地图").accessibilityIdentifier("home.route.back")
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 10) {
+                        Circle().fill(AppPalette.success).frame(width: 7, height: 7)
+                        Text("我的位置").font(.subheadline).foregroundStyle(AppPalette.secondary)
+                    }
+                    Button { openSearch() } label: {
+                        HStack(spacing: 10) {
+                            Circle().fill(AppPalette.error).frame(width: 7, height: 7)
+                            Text(dest?.name ?? "选择目的地").font(.subheadline.weight(.semibold)).lineLimit(2)
+                            Spacer(minLength: 0)
+                        }.frame(minHeight: 24)
+                    }.buttonStyle(.plain).accessibilityIdentifier("home.route.destination")
+                }.frame(maxWidth: .infinity, alignment: .leading)
+                Button {
+                    viaEditTicket = navi.beginViaEditing(); showViaEditor = viaEditTicket != nil
+                } label: {
+                    Image(systemName: "plus").font(.system(size: 23, weight: .regular)).frame(width: 44, height: 48)
+                }.buttonStyle(.plain).disabled(routeSwitchBlocked || navi.shareRoute != nil)
+                    .accessibilityLabel("编辑途经点").accessibilityIdentifier("home.route.vias")
+            }
+            travelModePicker
+        }.padding(.horizontal, 10).padding(.vertical, 12)
+            .background(Self.card, in: RoundedRectangle(cornerRadius: 8))
+            .shadow(color: .black.opacity(0.06), radius: 6, y: 2)
+    }
+
+    private var travelModePicker: some View {
+        Picker("出行方式", selection: Binding(get: { homeTravelMode }, set: { mode in
+            guard !routeSwitchBlocked, mode != homeTravelMode else { return }
+            cancelPendingImport()
+            homeTravelMode = mode; navi.clearPlan()
+            if let point = dest, !needAmapKey() { navi.plan(toLat: point.lat, lng: point.lng, name: point.name, mode: sdkTravelMode) }
+        })) {
+            Text("摩托车").tag(0); Text("汽车").tag(2)
+        }.pickerStyle(.segmented).disabled(routeSwitchBlocked)
+            .accessibilityIdentifier("home.travelMode")
+    }
+
+    private func openSearch(_ keyword: String = "", near point: SearchService.Place? = nil) {
+        searchSeed = keyword
+        searchNearby = point
+        search.clear()
+        showSearch = true
+    }
+
+    private func mapPanelHeight(in height: CGFloat) -> CGFloat {
+        if pickedPlace != nil { return min(height * 0.5, 310) }
+        if dest != nil { return homePanelExpanded ? min(height * 0.56, 400) : 224 }
+        return homePanelExpanded ? min(height * 0.55, 370) : 188
     }
 
     private func homeBottomPanel(maxHeight: CGFloat) -> some View {
-        VStack(spacing: 10) {
-            Capsule().fill(AppPalette.secondary.opacity(0.3)).frame(width: 36, height: 4)
-                .frame(maxWidth: .infinity, minHeight: 12).contentShape(Rectangle())
-                .gesture(DragGesture(minimumDistance: 12).onEnded { value in
-                    withAnimation(.easeInOut(duration: 0.2)) { homePanelExpanded = value.translation.height < 0 }
-                })
-                .accessibilityHidden(true)
-            Button { hideKeyboard(); withAnimation(.easeInOut(duration: 0.2)) { homePanelExpanded.toggle() } } label: {
-                HStack {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(pickedPlace?.name ?? dest?.name ?? "你想去哪儿").font(.title3.bold()).lineLimit(2)
-                    }
-                    Spacer()
-                    Image(systemName: homePanelExpanded ? "chevron.down" : "chevron.up").frame(width: 32)
-                }.frame(minHeight: 44).contentShape(Rectangle())
-            }.buttonStyle(.plain).accessibilityIdentifier("home.panel.toggle")
-                .accessibilityLabel(homePanelExpanded ? "收起地点与路线面板" : "展开地点与路线面板")
+        VStack(spacing: 12) {
             if let point = pickedPlace {
-                VStack(alignment: .leading, spacing: 12) {
-                    Text(point.address).font(.subheadline).foregroundStyle(AppPalette.secondary)
-                    HStack(spacing: 12) {
-                        Button { pickedPlace = nil } label: {
-                            Image(systemName: "xmark").frame(width: 48, height: 48)
-                        }.buttonStyle(.plain).background(AppPalette.raised, in: RoundedRectangle(cornerRadius: 8))
-                            .accessibilityLabel("取消地图选点").accessibilityIdentifier("home.map.cancel")
-                        PillButton(title: addingVia ? "加入途经点" : "到这里去", color: AppPalette.action) { choose(point) }
-                            .accessibilityIdentifier("home.map.confirm")
-                    }
-                }.frame(maxWidth: .infinity, alignment: .leading)
+                HomePlaceDetails(place: point, distance: distanceTo(point),
+                    routeEnabled: !routeSwitchBlocked, onClose: { pickedPlace = nil },
+                    onNearby: { openSearch("", near: point) },
+                    onRoute: { choose(point) })
+            } else if dest != nil {
+                panelHandle(title: navi.calculating ? "正在规划路线" : "选择路线")
+                routeChoices
+                if homePanelExpanded {
+                    ScrollView {
+                        routePlanDetails.padding(.bottom, 4)
+                    }.frame(maxHeight: max(100, maxHeight - 210))
+                }
+                if !shareStatus.isEmpty {
+                    Text(shareStatus).font(.caption).foregroundStyle(AppPalette.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                navigationActions
             } else {
-            Picker("出行方式", selection: Binding(get: { homeTravelMode }, set: { mode in
-                guard !routeSwitchBlocked, mode != homeTravelMode else { return }
-                cancelPendingImport()
-                homeTravelMode = mode; navi.clearPlan(); addingVia = false
-                if let point = dest, !needAmapKey() { navi.plan(toLat: point.lat, lng: point.lng, name: point.name, mode: sdkTravelMode) }
-            })) {
-                Text("摩托车").tag(0); Text("汽车").tag(2)
-            }.pickerStyle(.segmented).disabled(routeSwitchBlocked)
-                .accessibilityIdentifier("home.travelMode")
-            if !homePanelExpanded {
-                if dest != nil {
-                    routeChoices
-                    navigationActions
-                    if navi.planFailed && !navi.calculating {
-                        Button("重新规划") {
-                            guard !navigationBlockedByCruise() else { return }
-                            navi.replan()
-                        }.accessibilityIdentifier("home.plan")
-                        #if !MOTONAV_SCREENSHOTS
-                        if homeTravelMode == 0 { gpxImportAction }
-                        #endif
-                    }
-                } else {
-                    HStack(spacing: 8) {
-                        Button("常用行程") { showJourneyList = true }.frame(maxWidth: .infinity).accessibilityIdentifier("journeys.open")
-                        Button(navi.cruising ? "结束巡航" : "开始巡航", action: toggleCruise)
-                            .frame(maxWidth: .infinity)
-                            .disabled(!canToggleCruise)
-                            .accessibilityIdentifier("cruise.toggle")
-                        Menu {
-                            Button { homePanelExpanded = true; pasteShare() } label: {
-                                Label("导入高德路线", systemImage: "doc.on.clipboard")
-                            }
+                panelHandle(title: navi.cruising ? "正在巡航" : "出发")
+                HStack(spacing: 12) {
+                    Button { showJourneyList = true } label: {
+                        Label("常用行程", systemImage: "star")
+                    }.buttonStyle(AppSecondaryButtonStyle()).accessibilityIdentifier("journeys.open")
+                    Button(action: toggleCruise) {
+                        Label(navi.cruising ? "结束巡航" : "开始巡航",
+                              systemImage: navi.cruising ? "stop.fill" : "location.north")
+                    }.buttonStyle(AppSecondaryButtonStyle()).disabled(!canToggleCruise)
+                        .accessibilityIdentifier("cruise.toggle")
+                    ridingMenu
+                }
+                if homePanelExpanded {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 12) {
+                            recoveryCard
+                            HStack {
+                                Button { pasteShare() } label: { Label("导入高德路线", systemImage: "doc.on.clipboard") }
+                                    .disabled(shareBusy || routeSwitchBlocked)
+                                Spacer()
+                                Button { showRides = true } label: { Label("骑行轨迹", systemImage: "point.topleft.down.curvedto.point.bottomright.up") }
+                            }.font(.subheadline).buttonStyle(.plain).frame(minHeight: 44)
                             #if !MOTONAV_SCREENSHOTS
                             gpxImportAction
                             #endif
-                            Button { showRides = true } label: {
-                                Label("骑行轨迹", systemImage: "point.topleft.down.curvedto.point.bottomright.up")
-                            }
-                        } label: {
-                            Image(systemName: "ellipsis").frame(width: 44, height: 44)
                         }
-                        .accessibilityLabel("更多骑行选项")
-                    }.buttonStyle(AppSecondaryButtonStyle())
-                }
-                if let checkpoint = navi.pendingRecovery {
+                    }.frame(maxHeight: max(120, maxHeight - 140))
+                } else if let checkpoint = navi.pendingRecovery {
                     Button("继续上次路线 · \(checkpoint.destination.name)") { homePanelExpanded = true; restoreRoute(checkpoint) }
-                        .font(.caption).frame(minHeight: 44)
+                        .font(.caption).frame(minHeight: 30)
                 }
-            } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 14) {
-                        destCard
-                        recoveryCard
-                        if dest == nil { favoritesCard }
-                        HStack(spacing: 10) {
-                            Button("常用行程") { showJourneyList = true }.frame(maxWidth: .infinity).accessibilityIdentifier("journeys.open")
-                            Button("骑行轨迹") { showRides = true }.frame(maxWidth: .infinity)
-                        }.buttonStyle(AppSecondaryButtonStyle())
-                        cruiseCard
-                    }.padding(.bottom, 6)
-                }.frame(maxHeight: max(180, maxHeight - 110))
-            }
+                if !shareStatus.isEmpty || !cruiseNote.isEmpty {
+                    Text(cruiseNote.isEmpty ? shareStatus : cruiseNote)
+                        .font(.caption).foregroundStyle(AppPalette.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
             }
         }.padding(.horizontal, 16).padding(.bottom, 16).foregroundColor(AppPalette.text)
             .background(Self.card, in: RoundedRectangle(cornerRadius: 8))
             .shadow(color: .black.opacity(0.1), radius: 12, y: -3)
+    }
+
+    private func panelHandle(title: String) -> some View {
+        Button {
+            hideKeyboard()
+            withAnimation(.easeInOut(duration: 0.2)) { homePanelExpanded.toggle() }
+        } label: {
+            VStack(spacing: 10) {
+                Capsule().fill(AppPalette.secondary.opacity(0.3)).frame(width: 32, height: 4).padding(.top, 9)
+                HStack {
+                    Text(title).font(.subheadline.weight(.semibold))
+                    Spacer()
+                    Image(systemName: homePanelExpanded ? "chevron.down" : "chevron.up").font(.caption.weight(.semibold))
+                }
+            }.frame(minHeight: 44).contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityIdentifier("home.panel.toggle")
+            .accessibilityLabel(homePanelExpanded ? "收起路线详情" : "展开路线详情")
+    }
+
+    private var ridingMenu: some View {
+        Menu {
+            Button { homePanelExpanded = true; pasteShare() } label: {
+                Label("导入高德路线", systemImage: "doc.on.clipboard")
+            }.disabled(shareBusy || routeSwitchBlocked)
+            #if !MOTONAV_SCREENSHOTS
+            gpxImportAction
+            #endif
+            Button { showRides = true } label: {
+                Label("骑行轨迹", systemImage: "point.topleft.down.curvedto.point.bottomright.up")
+            }
+        } label: {
+            Image(systemName: "ellipsis").font(.system(size: 18, weight: .semibold))
+                .frame(width: 44, height: 44).background(AppPalette.raised, in: RoundedRectangle(cornerRadius: 8))
+        }.accessibilityLabel("更多骑行选项").accessibilityIdentifier("home.riding.more")
     }
 
     private var activeNavigationBanner: some View {
@@ -456,7 +561,7 @@ struct ContentView: View {
         // Publish the new selection only after the SDK owner accepted this intent.
         homeTravelMode = navi.travelMode == .motorcycle ? 0 : 2
         dest = SearchService.Place(name: journey.destination.name, address: "", lat: journey.destination.lat, lng: journey.destination.lng)
-        query = journey.destination.name; addingVia = false; search.clear(); shareStatus = ""
+        query = journey.destination.name; search.clear(); shareStatus = ""
     }
 
     private func restoreRoute(_ checkpoint: NavigationRecoveryCheckpoint) {
@@ -473,7 +578,7 @@ struct ContentView: View {
             let point = checkpoint.destination
             dest = SearchService.Place(name: point.name.isEmpty ? "恢复的目的地" : point.name,
                 address: "", lat: point.lat, lng: point.lng)
-            query = dest?.name ?? ""; addingVia = false; search.clear()
+            query = dest?.name ?? ""; search.clear()
             shareStatus = "" // Existing route status displays planning, success or failure as it arrives.
         } else {
             homePanelExpanded = true
@@ -481,81 +586,15 @@ struct ContentView: View {
         }
     }
 
-    // MARK: 去哪儿
-    private var destCard: some View {
+    private var routePlanDetails: some View {
         VStack(alignment: .leading, spacing: 12) {
-            // iOS v0.3 导入高德 App 分享的路线（比如高德里规划好的摩托车路线）
-            if !addingVia {
-            Button { pasteShare() } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "doc.on.clipboard")
-                    Text(shareBusy ? "正在读取分享的路线…" : "粘贴高德分享的路线")
-                }
-                .font(.subheadline).foregroundColor(AppPalette.warning)
-            }
-            .disabled(shareBusy)
-            #if !MOTONAV_SCREENSHOTS
-            gpxImportAction.font(.subheadline).foregroundStyle(AppPalette.accent)
-            #endif
-            if homeTravelMode == 0 {
-                Text("高德摩托车算路为收费接口，需通过工单开通权限。未开通时，可在高德地图规划摩托车路线后复制分享链接回此处导入。GPX 仅跟随轨迹，偏航不会自动重算。")
-                    .font(.caption).foregroundColor(ContentView.sub)
-            }
-            }
-            if !shareStatus.isEmpty { Text(shareStatus).font(.footnote).foregroundColor(ContentView.sub) }
-            if !search.status.isEmpty { Text(search.status).font(.footnote).foregroundColor(ContentView.sub) }
-            ForEach(search.results.prefix(8)) { p in
-                Button { choose(p) } label: {
-                    HStack(alignment: .center, spacing: 8) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(p.name).foregroundColor(AppPalette.text)
-                            Text(p.address).font(.caption).foregroundColor(ContentView.sub).lineLimit(1)
-                        }
-                        Spacer(minLength: 4)
-                        if let d = distanceTo(p) { Text(d).font(.caption).foregroundColor(AppPalette.accent) }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .frame(minHeight: 44).padding(.vertical, 6)
-                }
-                Divider().background(ContentView.stroke)
-            }
-            // iOS v0.4 最近去过（还没选目的地、或者正在选途经点时显示）
-            if search.results.isEmpty && (dest == nil || addingVia) && !history.places.isEmpty {
-                Text(addingVia ? "从最近去过里选途经点" : "最近去过").font(.caption).foregroundColor(ContentView.sub).padding(.top, 4)
-                ForEach(history.places.prefix(8)) { p in
-                    Button { choose(p) } label: {
-                        HStack(alignment: .center, spacing: 8) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(p.name).foregroundColor(AppPalette.text)
-                                if !p.address.isEmpty { Text(p.address).font(.caption).foregroundColor(ContentView.sub).lineLimit(1) }
-                            }
-                            Spacer(minLength: 4)
-                            if let d = distanceTo(p) { Text(d).font(.caption).foregroundColor(AppPalette.accent) }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .frame(minHeight: 44).padding(.vertical, 4)
-                    }
-                    Divider().background(ContentView.stroke)
-                }
-                Button("清除记录") { history.clear() }.font(.caption).foregroundColor(ContentView.sub)
-            }
             if let d = dest {
                 HStack {
-                    Label(d.name, systemImage: "mappin.circle.fill").font(.subheadline.weight(.semibold))
+                    Label(d.name, systemImage: "mappin.circle.fill").font(.subheadline.weight(.medium)).lineLimit(2)
                     Spacer()
                     Button { favorites.add(d) } label: {
-                        Image(systemName: "star").frame(width: 44, height: 44)
+                        Image(systemName: "star").frame(width: 40, height: 40)
                     }.accessibilityLabel("收藏目的地")
-                    if !navi.navigating && !navi.cruising {
-                        Button {
-                            cancelPendingImport()
-                            dest = nil; query = ""; addingVia = false; shareStatus = ""
-                            search.clear()
-                            navi.clearPlan()
-                        } label: {
-                            Image(systemName: "xmark.circle.fill").frame(width: 44, height: 44)
-                        }.foregroundColor(AppPalette.secondary).accessibilityLabel("更换目的地")
-                    }
                 }
                 if !d.address.isEmpty {
                     Text(d.address).font(.caption).foregroundStyle(AppPalette.secondary)
@@ -564,30 +603,7 @@ struct ContentView: View {
                     Text("按高德分享的\(sr.kind)路线走（原路线 \(NaviBridge.distText(Int(sr.total)))）").font(.caption).foregroundColor(AppPalette.warning)
                     if !navi.shareMatch.isEmpty { Text(navi.shareMatch).font(.caption).foregroundColor(ContentView.sub) }
                 }
-                if navi.shareRoute == nil {
-                    Button {
-                        viaEditTicket = navi.beginViaEditing(); showViaEditor = viaEditTicket != nil
-                    } label: {
-                        HStack {
-                            Label(navi.vias.isEmpty ? "添加途经点" : "\(navi.vias.count) 个途经点", systemImage: "point.topleft.down.curvedto.point.bottomright.up")
-                            Spacer()
-                            Image(systemName: "chevron.right").font(.caption)
-                        }.frame(minHeight: 44)
-                    }.font(.subheadline).foregroundColor(AppPalette.accent).disabled(navi.navigating || navi.cruising)
-                }
-                DisclosureGroup(isExpanded: $routePreferencesExpanded) {
-                    VStack(alignment: .leading, spacing: 14) {
-                        Toggle("不走高速", isOn: $settings.avoidHighway)
-                            .foregroundColor(AppPalette.text).tint(AppPalette.control)
-                            .disabled(navi.navigating || navi.cruising || navi.calculating)
-                            .onChange(of: settings.avoidHighway) { _ in navi.replanForPreferenceChange() }
-                        if homeTravelMode == 0 { motorcycleConfiguration }
-                    }.padding(.vertical, 10)
-                } label: {
-                    Label("路线与车辆偏好", systemImage: "slider.horizontal.3").font(.subheadline)
-                        .accessibilityIdentifier("home.route.preferences")
-                }
-                if navi.planFailed && !navi.calculating {   // iOS v0.6 规划失败 / 超时
+                if navi.planFailed && !navi.calculating {
                     Button {
                         guard !navigationBlockedByCruise() else { return }
                         navi.replan()
@@ -595,17 +611,17 @@ struct ContentView: View {
                         Label("重新规划", systemImage: "arrow.clockwise").font(.subheadline.bold()).foregroundColor(AppPalette.accent)
                     }
                 }
-                routeChoices
-                navigationActions
-                if navi.routeReady, navi.shareRoute == nil, let destination = navi.journeyDestination {
-                    SaveJourneyButton(mode: navi.travelMode, destination: destination,
-                        vias: navi.vias.map { .init(name: $0.name, lat: $0.lat, lng: $0.lng) }, avoidHighway: settings.avoidHighway)
-                        .foregroundColor(AppPalette.accent)
+                HStack {
+                    Button { pasteShare() } label: {
+                        Label(shareBusy ? "正在导入" : "导入高德路线", systemImage: "doc.on.clipboard")
+                    }.disabled(shareBusy || routeSwitchBlocked)
+                    Spacer()
+                    Button { showJourneyList = true } label: { Label("常用行程", systemImage: "star") }
                 }
-                if navi.cruising {
-                    Text("巡航进行中，请先结束巡航，再开始导航")
-                        .font(.caption).foregroundColor(AppPalette.warning)
-                }
+                .font(.subheadline).buttonStyle(.plain).frame(minHeight: 44)
+                #if !MOTONAV_SCREENSHOTS
+                if homeTravelMode == 0 { gpxImportAction }
+                #endif
             }
         }
     }
@@ -631,7 +647,23 @@ struct ContentView: View {
                     }.padding(.vertical, 2)
                 }
             } else if navi.planFailed {
-                Label(navi.info, systemImage: "exclamationmark.circle").font(.caption).foregroundStyle(AppPalette.warning)
+                VStack(alignment: .leading, spacing: 8) {
+                    Label(navi.info, systemImage: "exclamationmark.circle").font(.caption).foregroundStyle(AppPalette.warning)
+                    Button {
+                        guard !navigationBlockedByCruise(), !routeSwitchBlocked else { return }
+                        navi.replan()
+                    } label: {
+                        Label("重新规划", systemImage: "arrow.clockwise").font(.subheadline.weight(.semibold))
+                    }.accessibilityIdentifier("home.plan")
+                }.frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                Button {
+                    if let point = dest { choose(point) }
+                } label: {
+                    Label("规划路线", systemImage: "arrow.triangle.turn.up.right.diamond")
+                        .font(.subheadline.weight(.semibold)).frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.vertical, 8)
+                }.disabled(routeSwitchBlocked).accessibilityIdentifier("home.plan")
             }
         }
     }
@@ -651,10 +683,28 @@ struct ContentView: View {
 
     private func pickOnMap(_ point: SearchService.Place) {
         guard !navigationBlockedByCruise(), !routeSwitchBlocked else { return }
+        previewPlace(point)
+    }
+
+    private func previewPlace(_ point: SearchService.Place) {
+        guard !navigationBlockedByCruise(), !routeSwitchBlocked else {
+            showSearch = false
+            return
+        }
         hideKeyboard()
+        showSearch = false
         search.clear()
         pickedPlace = point
         homePanelExpanded = false
+    }
+
+    private func clearDestination() {
+        guard !navi.navigating, !navi.cruising, !independent.running, !navi.editingVias else { return }
+        cancelPendingImport()
+        pickedPlace = nil; dest = nil; query = ""; shareStatus = ""
+        homePanelExpanded = false
+        search.clear()
+        navi.clearPlan()
     }
 
     private func navigationBlockedByCruise() -> Bool {
@@ -688,16 +738,12 @@ struct ContentView: View {
         guard !navigationBlockedByCruise() else { return }
         guard !navi.navigating else {shareStatus="导航仍在运行；如需更换目的地，请先结束导航";return}
         guard !WebMotorSession.shared.running else { shareStatus = "请先结束网页导航"; return }
+        guard !routeSwitchBlocked else { shareStatus = "请等待路线规划或途经点编辑结束"; return }
         cancelPendingImport()
         search.clear()
         hideKeyboard()
+        showSearch = false
         pickedPlace = nil
-        if addingVia {
-            addingVia = false
-            query = dest?.name ?? ""
-            navi.addVia(name: p.name, lat: p.lat, lng: p.lng)
-            return
-        }
         dest = p
         query = p.name                                  // 只改文字，不会再触发搜索
         homePanelExpanded = false
@@ -725,7 +771,6 @@ struct ContentView: View {
         page = 0
         cancelPendingImport()
         guard AmapShare.findUrl(t) != nil else { shareStatus = "分享的内容里没有高德链接"; return }
-        addingVia = false
         hideKeyboard()
         shareBusy = true
         let intent = shareIntent
@@ -870,34 +915,6 @@ struct ContentView: View {
         else if !needAmapKey(), let error = navi.startCruise() { cruiseNote = error; homePanelExpanded = true }
     }
 
-    private var cruiseCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("巡航模式").foregroundColor(AppPalette.text).bold()
-                Spacer()
-                if navi.cruising { Text("进行中 · \(navi.uiSpeed) km/h").font(.caption).foregroundColor(AppPalette.accent) }
-            }
-            if navi.cruising { Text(navi.info).font(.footnote).foregroundColor(ContentView.sub) }
-            PillButton(title: navi.cruising ? "结束巡航" : "开始巡航", color: navi.cruising ? AppPalette.raised : AppPalette.action, secondary: navi.cruising,
-                       enabled: canToggleCruise, action: toggleCruise)
-                .accessibilityIdentifier("cruise.toggle")
-            if !cruiseNote.isEmpty { Text(cruiseNote).font(.caption).foregroundColor(AppPalette.warning) }
-        }
-    }
-
-    private var favoritesCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("常用目的地").foregroundColor(AppPalette.text).bold()
-            if favorites.places.isEmpty { Text("选择目的地后点收藏").foregroundColor(Self.sub) }
-            ForEach(favorites.places) { place in
-                HStack {
-                    Button(place.name) { choose(place.searchPlace) }.foregroundColor(AppPalette.accent)
-                    Spacer()
-                    Button("移除") { favorites.remove(place) }.foregroundColor(Self.sub)
-                }
-            }
-        }
-    }
     /// 没填高德 key：弹出填写页，返回 true（调用的地方就不往下做了）
     private func needAmapKey() -> Bool {
         if settings.amapKeyInUse.isEmpty { hideKeyboard(); showKeys = true; return true }
@@ -928,6 +945,412 @@ struct ContentView: View {
                 .textSelection(.enabled)
             }
         }
+    }
+}
+
+/// Search owns text and focus independently from live navigation/BLE updates.
+struct HomeSearchWorkspace: View {
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var search = SearchService.shared
+    @ObservedObject private var history = History.shared
+    @ObservedObject private var favorites = Favorites.shared
+    @ObservedObject private var shortcuts = HomeSavedLocations.shared
+    @State private var text: String
+    @State private var submittedQuery = ""
+    @State private var favoritesOnly = false
+    @State private var settingShortcut: HomeSavedLocations.Kind?
+    @State private var savedHint = ""
+    @State private var showKeys = false
+    @State private var confirmClearHistory = false
+    @FocusState private var inputFocused: Bool
+    let nearby: SearchService.Place?
+    let routeEnabled: Bool
+    let autofocus: Bool
+    let onSelect: (SearchService.Place) -> Void
+    let onRoute: (SearchService.Place) -> Void
+
+    init(initialQuery: String = "", nearby: SearchService.Place? = nil,
+         routeEnabled: Bool = true, autofocus: Bool = true, initialSubmission: Bool = false,
+         onSelect: @escaping (SearchService.Place) -> Void,
+         onRoute: @escaping (SearchService.Place) -> Void) {
+        _text = State(initialValue: initialQuery)
+        _submittedQuery = State(initialValue: initialSubmission ? initialQuery.trimmingCharacters(in: .whitespacesAndNewlines) : "")
+        self.nearby = nearby; self.routeEnabled = routeEnabled
+        self.autofocus = autofocus
+        self.onSelect = onSelect; self.onRoute = onRoute
+    }
+
+    private static let categories: [HomeSearchCategory] = [
+        .init(id: "food", title: "餐饮", keyword: "美食", symbol: "fork.knife", tint: .orange),
+        .init(id: "hotel", title: "酒店", keyword: "酒店", symbol: "bed.double.fill", tint: .blue),
+        .init(id: "sights", title: "景点", keyword: "景点", symbol: "leaf.fill", tint: .green),
+        .init(id: "fuel", title: "加油", keyword: "加油站", symbol: "fuelpump.fill", tint: .pink),
+        .init(id: "parking", title: "停车", keyword: "停车场", symbol: "parkingsign", tint: .purple),
+        .init(id: "repair", title: "维修", keyword: "摩托车维修", symbol: "wrench.and.screwdriver.fill", tint: .teal)
+    ]
+
+    private var showingResults: Bool {
+        !submittedQuery.isEmpty && text.trimmingCharacters(in: .whitespacesAndNewlines) == submittedQuery
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            searchHeader
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    if let target = settingShortcut {
+                        HStack {
+                            Text("为“\(target.title)”选择地点").font(.subheadline.weight(.semibold))
+                            Spacer()
+                            Button("取消") { settingShortcut = nil }.font(.subheadline)
+                        }.padding(.horizontal, 20).padding(.vertical, 12)
+                            .background(AppPalette.accent.opacity(0.08))
+                    } else if let nearby = nearby {
+                        Label("在 \(nearby.name) 附近搜索", systemImage: "mappin.circle")
+                            .font(.caption).foregroundStyle(AppPalette.secondary)
+                            .padding(.horizontal, 20).padding(.vertical, 12)
+                    }
+                    categoryStrip
+                    shortcutStrip
+                    if !savedHint.isEmpty {
+                        Text(savedHint).font(.caption).foregroundStyle(AppPalette.success)
+                            .padding(.horizontal, 20).padding(.bottom, 12)
+                            .accessibilityIdentifier("home.search.savedHint")
+                    }
+                    Divider().padding(.bottom, 18)
+                    if showingResults {
+                        resultsSection
+                    } else if favoritesOnly {
+                        favoritesSection
+                    } else {
+                        historySection
+                    }
+                }.padding(.bottom, 24)
+            }
+            .background(AppPalette.surface)
+            .onTapGesture { inputFocused = false }
+        }
+        .background(AppPalette.surface.ignoresSafeArea())
+        .foregroundStyle(AppPalette.text).tint(AppPalette.accent)
+        .sheet(isPresented: $showKeys) { KeySetupView() }
+        .confirmationDialog("清除最近搜索的地点？", isPresented: $confirmClearHistory, titleVisibility: .visible) {
+            Button("清除记录", role: .destructive) { history.clear() }
+            Button("取消", role: .cancel) {}
+        }
+        .onAppear {
+            if autofocus { DispatchQueue.main.async { inputFocused = true } }
+        }
+        .onDisappear { search.clear() }
+        .accessibilityIdentifier("home.search.workspace")
+    }
+
+    private var searchHeader: some View {
+        HStack(spacing: 8) {
+            Button {
+                inputFocused = false
+                dismiss()
+            } label: {
+                Image(systemName: "chevron.left").font(.system(size: 20, weight: .medium)).frame(width: 38, height: 48)
+            }.buttonStyle(.plain).accessibilityLabel("返回地图").accessibilityIdentifier("home.search.close")
+            HStack(spacing: 8) {
+                TextField(settingShortcut.map { "搜索\($0.title)的位置" } ?? "搜索地点、地址", text: $text)
+                    .textFieldStyle(.plain).submitLabel(.search)
+                    .autocorrectionDisabled().focused($inputFocused)
+                    .onSubmit { submitSearch() }
+                    .onChange(of: text) { search.queryChanged($0) }
+                    .accessibilityIdentifier("home.search")
+                if !text.isEmpty {
+                    Button { text = ""; submittedQuery = ""; search.clear(); inputFocused = true } label: {
+                        Image(systemName: "xmark.circle.fill").foregroundStyle(AppPalette.secondary).frame(width: 32, height: 44)
+                    }.buttonStyle(.plain).accessibilityLabel("清除搜索文字")
+                }
+            }.padding(.horizontal, 12).background(AppPalette.background, in: RoundedRectangle(cornerRadius: 8))
+            Button("搜索", action: submitSearch)
+                .font(.body.weight(.semibold)).frame(minWidth: 48, minHeight: 48)
+                .accessibilityIdentifier("home.search.submit")
+        }.padding(.horizontal, 10).padding(.vertical, 10)
+    }
+
+    private var categoryStrip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 18) {
+                ForEach(Self.categories) { category in
+                    Button {
+                        text = category.keyword
+                        submitSearch()
+                    } label: {
+                        VStack(spacing: 7) {
+                            Image(systemName: category.symbol).font(.system(size: 19, weight: .semibold))
+                                .foregroundStyle(.white).frame(width: 46, height: 46)
+                                .background(category.tint, in: Circle())
+                            Text(category.title).font(.caption).foregroundStyle(AppPalette.text)
+                        }.frame(width: 46, height: 78)
+                    }.buttonStyle(.plain).accessibilityIdentifier("home.search.category.\(category.id)")
+                }
+            }.padding(.horizontal, 20).padding(.vertical, 12)
+        }
+    }
+
+    private var shortcutStrip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 10) {
+                ForEach(HomeSavedLocations.Kind.allCases) { kind in
+                    Button {
+                        inputFocused = false
+                        if let place = shortcuts.place(for: kind) { select(place, route: false) }
+                        else { settingShortcut = kind; favoritesOnly = false; inputFocused = true }
+                    } label: {
+                        Label(kind.title, systemImage: kind.symbol).font(.subheadline.weight(.medium))
+                            .padding(.horizontal, 16).frame(height: 42)
+                            .background(AppPalette.background, in: Capsule())
+                    }.buttonStyle(.plain)
+                        .contextMenu {
+                            Button("重新设置\(kind.title)") { settingShortcut = kind; favoritesOnly = false; inputFocused = true }
+                            if shortcuts.place(for: kind) != nil {
+                                Button("移除\(kind.title)", role: .destructive) { shortcuts.save(nil, for: kind) }
+                            }
+                        }
+                        .accessibilityIdentifier("home.search.shortcut.\(kind.rawValue)")
+                }
+                Button {
+                    inputFocused = false; favoritesOnly.toggle(); settingShortcut = nil
+                    text = ""; submittedQuery = ""; search.clear()
+                } label: {
+                    Label("收藏夹", systemImage: favoritesOnly ? "star.fill" : "star")
+                        .font(.subheadline.weight(.medium)).padding(.horizontal, 16).frame(height: 42)
+                        .foregroundStyle(favoritesOnly ? AppPalette.accent : AppPalette.text)
+                        .background(AppPalette.background, in: Capsule())
+                }.buttonStyle(.plain).accessibilityIdentifier("home.search.favorites")
+            }.padding(.horizontal, 20).padding(.bottom, 18)
+        }
+    }
+
+    private var resultsSection: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("搜索结果").font(.subheadline).foregroundStyle(AppPalette.secondary)
+                .padding(.horizontal, 20).padding(.bottom, 10)
+            if !search.status.isEmpty {
+                HStack(spacing: 8) {
+                    if search.status == "搜索中…" { ProgressView() }
+                    Text(search.status).font(.subheadline).foregroundStyle(AppPalette.secondary)
+                }.padding(.horizontal, 20).padding(.vertical, 12)
+            }
+            ForEach(search.results) { place in
+                HomeSearchPlaceRow(place: place, symbol: "mappin.and.ellipse",
+                    routeEnabled: routeEnabled && settingShortcut == nil,
+                    onSelect: { select(place, route: false) }, onRoute: { select(place, route: true) })
+            }
+        }
+    }
+
+    private var historySection: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text("历史记录").font(.subheadline).foregroundStyle(AppPalette.secondary)
+                Spacer()
+                if !history.places.isEmpty {
+                    Button { inputFocused = false; confirmClearHistory = true } label: {
+                        Image(systemName: "trash").frame(width: 38, height: 36)
+                    }.buttonStyle(.plain).foregroundStyle(AppPalette.secondary)
+                        .accessibilityLabel("清除历史记录").accessibilityIdentifier("home.search.history.clear")
+                }
+            }.padding(.horizontal, 20).padding(.bottom, 4)
+            if history.places.isEmpty {
+                Text("搜索地点，或在地图上选择目的地。")
+                    .font(.subheadline).foregroundStyle(AppPalette.secondary).padding(20)
+            }
+            ForEach(history.places) { place in
+                HomeSearchPlaceRow(place: place, symbol: "clock",
+                    routeEnabled: routeEnabled && settingShortcut == nil,
+                    onSelect: { select(place, route: false) }, onRoute: { select(place, route: true) })
+            }
+        }
+    }
+
+    private var favoritesSection: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("收藏夹").font(.subheadline).foregroundStyle(AppPalette.secondary)
+                .padding(.horizontal, 20).padding(.bottom, 10)
+            if favorites.places.isEmpty {
+                Text("在地点详情中收藏常去的地点。").font(.subheadline)
+                    .foregroundStyle(AppPalette.secondary).padding(20)
+            }
+            ForEach(favorites.places) { saved in
+                HomeSearchPlaceRow(place: saved.searchPlace, symbol: "star",
+                    routeEnabled: routeEnabled && settingShortcut == nil,
+                    onSelect: { select(saved.searchPlace, route: false) },
+                    onRoute: { select(saved.searchPlace, route: true) })
+                    .contextMenu {
+                        Button("移除收藏", role: .destructive) { favorites.remove(saved) }
+                    }
+            }
+        }
+    }
+
+    private func submitSearch() {
+        inputFocused = false
+        let keyword = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !keyword.isEmpty else { return }
+        guard !Settings.shared.amapKeyInUse.isEmpty else { showKeys = true; return }
+        favoritesOnly = false
+        submittedQuery = keyword
+        search.search(keyword, around: nearby)
+    }
+
+    private func select(_ place: SearchService.Place, route: Bool) {
+        inputFocused = false
+        if let kind = settingShortcut {
+            shortcuts.save(place, for: kind)
+            settingShortcut = nil
+            savedHint = "已设置\(kind.title)：\(place.name)"
+            return
+        }
+        if route { onRoute(place) }
+        else { onSelect(place) }
+    }
+}
+
+private struct HomeSearchCategory: Identifiable {
+    let id: String
+    let title: String
+    let keyword: String
+    let symbol: String
+    let tint: Color
+}
+
+private struct HomeSearchPlaceRow: View {
+    let place: SearchService.Place
+    let symbol: String
+    let routeEnabled: Bool
+    let onSelect: () -> Void
+    let onRoute: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Button(action: onSelect) {
+                HStack(alignment: .top, spacing: 12) {
+                    Image(systemName: symbol).font(.system(size: 18)).foregroundStyle(AppPalette.secondary)
+                        .frame(width: 24).padding(.top, 2)
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(place.name).font(.body).foregroundStyle(AppPalette.text).lineLimit(2)
+                        if !place.address.isEmpty {
+                            Text(place.address).font(.caption).foregroundStyle(AppPalette.secondary).lineLimit(2)
+                        }
+                    }.frame(maxWidth: .infinity, alignment: .leading)
+                }.frame(minHeight: 48).contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityIdentifier("home.search.place.\(place.id.uuidString)")
+            if routeEnabled {
+                Button(action: onRoute) {
+                    VStack(spacing: 3) {
+                        Image(systemName: "arrow.turn.up.right").font(.system(size: 19, weight: .medium))
+                        Text("路线").font(.caption2)
+                    }.frame(width: 48, height: 48)
+                }.buttonStyle(.plain).accessibilityLabel("规划到\(place.name)的路线")
+            }
+        }.padding(.horizontal, 20).padding(.vertical, 12)
+            .overlay(alignment: .bottom) { Divider().padding(.leading, 56) }
+    }
+}
+
+private struct HomePlaceDetails: View {
+    @ObservedObject private var favorites = Favorites.shared
+    @ObservedObject private var shortcuts = HomeSavedLocations.shared
+    let place: SearchService.Place
+    let distance: String?
+    let routeEnabled: Bool
+    let onClose: () -> Void
+    let onNearby: () -> Void
+    let onRoute: () -> Void
+
+    private var savedFavorite: Favorites.Place? {
+        favorites.places.first { NaviBridge.distM($0.lat, $0.lng, place.lat, place.lng) < 50 }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top, spacing: 12) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(place.name).font(.title3.weight(.semibold)).lineLimit(2)
+                    if let distance = distance {
+                        Text("直线 \(distance)").font(.caption).foregroundStyle(AppPalette.secondary)
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading)
+                Button(action: onClose) {
+                    Image(systemName: "xmark").font(.system(size: 13, weight: .semibold))
+                        .frame(width: 32, height: 32).background(AppPalette.raised, in: Circle())
+                }.buttonStyle(.plain).accessibilityLabel("关闭地点详情").accessibilityIdentifier("home.map.cancel")
+            }
+            if !place.address.isEmpty {
+                Label(place.address, systemImage: "mappin").font(.subheadline)
+                    .foregroundStyle(AppPalette.secondary).lineLimit(3)
+            }
+            Divider()
+            HStack(spacing: 16) {
+                Button(action: onNearby) {
+                    VStack(spacing: 5) {
+                        Image(systemName: "magnifyingglass").font(.system(size: 18))
+                        Text("搜周边").font(.caption2)
+                    }.frame(minWidth: 44, minHeight: 48)
+                }.buttonStyle(.plain).accessibilityIdentifier("home.place.nearby")
+                Button {
+                    if let saved = savedFavorite { favorites.remove(saved) }
+                    else { favorites.add(place) }
+                } label: {
+                    VStack(spacing: 5) {
+                        Image(systemName: savedFavorite == nil ? "star" : "star.fill").font(.system(size: 18))
+                        Text(savedFavorite == nil ? "收藏" : "已收藏").font(.caption2)
+                    }.frame(minWidth: 44, minHeight: 48)
+                }.buttonStyle(.plain).accessibilityIdentifier("home.place.favorite")
+                Menu {
+                    ForEach(HomeSavedLocations.Kind.allCases) { kind in
+                        Button("设为\(kind.title)") { shortcuts.save(place, for: kind) }
+                    }
+                } label: {
+                    Image(systemName: "ellipsis").font(.system(size: 18)).frame(width: 36, height: 48)
+                }.accessibilityLabel("地点选项")
+                PillButton(title: "路线", color: AppPalette.action,
+                    enabled: routeEnabled, action: onRoute)
+                    .accessibilityIdentifier("home.map.confirm")
+            }
+        }.padding(.top, 18)
+            .accessibilityIdentifier("home.place.details")
+    }
+}
+
+/// Two user-selected GCJ-02 anchors are stored separately from search history.
+private final class HomeSavedLocations: ObservableObject {
+    static let shared = HomeSavedLocations()
+    enum Kind: String, CaseIterable, Identifiable {
+        case home, work
+        var id: String { rawValue }
+        var title: String { self == .home ? "家" : "公司" }
+        var symbol: String { self == .home ? "house.fill" : "briefcase.fill" }
+    }
+    @Published private var points: [String: SearchService.Place] = [:]
+    private let key = "home_search_shortcuts_v1"
+
+    private init() {
+        let values = UserDefaults.standard.dictionary(forKey: key) as? [String: [String: Any]] ?? [:]
+        for kind in Kind.allCases {
+            guard let item = values[kind.rawValue], let name = item["name"] as? String,
+                  let lat = item["lat"] as? Double, let lng = item["lng"] as? Double,
+                  lat.isFinite, lng.isFinite, (-90...90).contains(lat), (-180...180).contains(lng) else { continue }
+            points[kind.rawValue] = .init(name: String(name.prefix(120)),
+                address: String((item["address"] as? String ?? "").prefix(300)), lat: lat, lng: lng)
+        }
+    }
+
+    func place(for kind: Kind) -> SearchService.Place? { points[kind.rawValue] }
+
+    func save(_ place: SearchService.Place?, for kind: Kind) {
+        if let place = place {
+            guard place.lat.isFinite, place.lng.isFinite, (-90...90).contains(place.lat), (-180...180).contains(place.lng) else { return }
+            points[kind.rawValue] = .init(name: String(place.name.prefix(120)),
+                address: String(place.address.prefix(300)), lat: place.lat, lng: place.lng)
+        } else { points.removeValue(forKey: kind.rawValue) }
+        UserDefaults.standard.set(points.mapValues {
+            ["name": $0.name, "address": $0.address, "lat": $0.lat, "lng": $0.lng] as [String: Any]
+        }, forKey: key)
     }
 }
 

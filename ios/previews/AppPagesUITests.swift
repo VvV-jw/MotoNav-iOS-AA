@@ -5,7 +5,7 @@ import XCTest
 final class AppPagesUITests: XCTestCase {
     func testCoastAndGTA6StyleSelectionUsesRealSettingsCommands() {
         let app = launch("page-style-coast")
-        let preview = app.images["display.style.preview"]
+        let preview = app.buttons["display.style.preview"]
         XCTAssertTrue(preview.waitForExistence(timeout: 5))
         XCTAssertEqual(preview.label, "海岸导航 白天预览")
         XCTAssertEqual(app.staticTexts["style.preview.command"].label, "主题指令：#t,13,1")
@@ -18,8 +18,38 @@ final class AppPagesUITests: XCTestCase {
         XCTAssertEqual(app.staticTexts["style.preview.command"].label, "主题指令：#t,14,1")
         app.buttons["display.style"].tap()
         app.buttons["GTA5"].tap()
-        XCTAssertFalse(preview.exists)
+        XCTAssertTrue(preview.exists)
+        XCTAssertEqual(preview.label, "GTA5 夜间预览")
         XCTAssertEqual(app.staticTexts["style.preview.command"].label, "主题指令：#t,2,1")
+    }
+
+    func testFloatingStylePreviewRemainsVisibleAndOpensWithoutChangingTheme() {
+        let app = launch("page-style-floating")
+        let preview = app.buttons["display.style.preview"]
+        XCTAssertTrue(preview.waitForExistence(timeout: 5))
+        XCTAssertEqual(preview.label, "悬浮导航 白天预览")
+        let command = app.staticTexts["style.preview.command"].label
+        let navigation = app.staticTexts["style.preview.navigation"]
+        XCTAssertEqual(navigation.label, "测试导航：正在导航 · 开始 0 · 停止 0")
+        preview.tap()
+        let expanded = app.descendants(matching: .any)
+            .matching(identifier: "display.style.preview.large").firstMatch
+        XCTAssertTrue(expanded.waitForExistence(timeout: 3))
+        XCTAssertEqual(navigation.label, "测试导航：正在导航 · 开始 0 · 停止 0")
+        app.buttons["display.style.preview.close"].tap()
+        XCTAssertTrue(preview.waitForExistence(timeout: 3))
+        XCTAssertEqual(app.staticTexts["style.preview.command"].label, command)
+        preview.tap()
+        app.segmentedControls["display.style.preview.palette"].buttons["夜间"].tap()
+        XCTAssertEqual(expanded.label, "悬浮导航 夜间预览")
+        XCTAssertEqual(navigation.label, "测试导航：正在导航 · 开始 0 · 停止 0")
+        app.buttons["display.style.preview.selection"].tap()
+        app.buttons["海岸导航"].tap()
+        XCTAssertEqual(expanded.label, "海岸导航 夜间预览")
+        XCTAssertEqual(navigation.label, "测试导航：正在导航 · 开始 0 · 停止 0")
+        app.buttons["display.style.preview.close"].tap()
+        XCTAssertEqual(preview.label, "海岸导航 夜间预览")
+        XCTAssertEqual(app.staticTexts["style.preview.command"].label, "主题指令：#t,13,1")
     }
 
     func testAudioVolumeAndPhysicalButtonSettings() {
@@ -324,18 +354,26 @@ final class AppPagesUITests: XCTestCase {
     }
     func testMapHomeSearchKeepsMotorcyclePlanningExplicit() {
         var app = launch("page-home-search-flow")
+        XCTAssertTrue(app.buttons["home.search.open"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["home.locate"].isHittable)
+        app.buttons["home.search.open"].tap()
         let field = app.textFields["home.search"]
         XCTAssertTrue(field.waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["home.locate"].isHittable)
         field.tap(); field.typeText("test")
+        XCTAssertEqual(field.value as? String, "test", "Typing stays in the independent search field")
         app.buttons["home.search.submit"].tap()
         let result = app.buttons.containing(.staticText, identifier: "测试目的地").firstMatch
         XCTAssertTrue(result.waitForExistence(timeout: 5)); result.tap()
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "home.place.details").firstMatch.waitForExistence(timeout: 5))
+        XCTAssertEqual(app.staticTexts["preview-home-plan-count"].label, "测试路线调用：规划 0 · 开始 0")
+        XCTAssertFalse(app.buttons["navigation.start"].exists, "Inspecting a result must not plan or start navigation")
+        recordScreen("home-selected-place-before-planning", app: app)
+        app.buttons["home.map.confirm"].tap()
+        XCTAssertEqual(app.staticTexts["preview-home-plan-count"].label, "测试路线调用：规划 1 · 开始 0")
         let picker = app.segmentedControls["home.travelMode"]
         XCTAssertTrue(picker.buttons.matching(NSPredicate(format: "label == %@", "摩托车")).firstMatch.exists)
         XCTAssertTrue(picker.buttons.matching(NSPredicate(format: "label == %@", "汽车")).firstMatch.exists)
         XCTAssertTrue(app.staticTexts["测试目的地"].exists)
-        app.buttons["home.panel.toggle"].tap()
         let preference = app.descendants(matching: .any).matching(identifier: "home.route.preferences").firstMatch
         reveal(preference, app: app)
         preference.tap()
@@ -352,10 +390,24 @@ final class AppPagesUITests: XCTestCase {
         XCTAssertFalse(app.buttons["home.map.confirm"].exists)
         app.buttons["preview.map.pick"].tap()
         app.buttons["home.map.confirm"].tap()
+        XCTAssertEqual(app.staticTexts["preview-home-plan-count"].label, "测试路线调用：规划 1 · 开始 0")
         let launchNavigation = app.buttons["navigation.start"]
         XCTAssertTrue(launchNavigation.waitForExistence(timeout: 5))
         XCTAssertFalse(launchNavigation.isEnabled, "Planning is not complete in this disposable adapter")
         XCTAssertFalse(app.buttons["回到导航"].exists)
+
+        app = launch("page-home-search-flow")
+        app.buttons["home.search.open"].tap()
+        app.buttons["home.search.category.fuel"].tap()
+        let categoryResult = app.buttons.containing(.staticText, identifier: "测试目的地").firstMatch
+        XCTAssertTrue(categoryResult.waitForExistence(timeout: 5))
+        app.buttons["home.search.shortcut.home"].tap()
+        categoryResult.tap()
+        XCTAssertTrue(app.staticTexts["home.search.savedHint"].waitForExistence(timeout: 5))
+        app.buttons["home.search.shortcut.home"].tap()
+        XCTAssertTrue(app.buttons["home.map.confirm"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.staticTexts["preview-home-plan-count"].label, "测试路线调用：规划 0 · 开始 0",
+            "Setting and opening Home never starts a trip")
     }
 
     func testIndependentCompactControlsExpandWithoutEndingTrip() {
@@ -406,7 +458,7 @@ final class AppPagesUITests: XCTestCase {
 
     func testInitialMapHasExactlyThreePrimaryDestinations() {
         let app = launch("page-home-top")
-        XCTAssertTrue(app.textFields["home.search"].isHittable)
+        XCTAssertTrue(app.buttons["home.search.open"].isHittable)
         XCTAssertEqual(app.tabBars.buttons.count, 3)
         for title in ["导航", "圆屏", "设置"] {
             let tab = app.tabBars.buttons.matching(NSPredicate(format: "label == %@", title)).firstMatch

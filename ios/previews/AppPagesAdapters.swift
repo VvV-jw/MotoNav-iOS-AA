@@ -43,7 +43,7 @@ final class SearchService: ObservableObject {
     @Published var results: [Place] = []
     @Published var status = ""
     func clear() { results = []; status = "" }
-    func search(_ query: String) { status = "合成搜索结果 · 服务边界已禁用"; results = [.init(name:"测试目的地",address:"合成搜索样本",lat:30.01,lng:120.02)] }
+    func search(_ query: String, around place: Place? = nil) { status = "合成搜索结果 · 服务边界已禁用"; results = [.init(name:"测试目的地",address:"合成搜索样本",lat:30.01,lng:120.02)] }
     func queryChanged(_ query: String) {}
     func rebuildAPI() {}
 }
@@ -129,6 +129,7 @@ final class NaviBridge: ObservableObject {
     @Published var editingVias = false
     @Published var startCount = 0
     @Published var stopCount = 0
+    @Published var planCount = 0
     @Published var vias: [MotorPoint] = []
     private let viaDraftLease = RouteDraftLease()
     private var owner: UInt64 = 1
@@ -163,7 +164,10 @@ final class NaviBridge: ObservableObject {
     }
     func planJourney(_ journey: SavedJourney) -> Bool { false }
     func explainDriveSkip() {}
-    func plan(toLat: Double, lng: Double, share: AmapShare.Route? = nil, name: String, mode: JourneyMode = .drive) { travelMode = mode }
+    func plan(toLat: Double, lng: Double, share: AmapShare.Route? = nil, name: String, mode: JourneyMode = .drive) {
+        planCount += 1
+        travelMode = mode
+    }
     func replan() {}; func replanForPreferenceChange() {}; func select(routeID: Int) { selectedRouteID = routeID }
     func applyVehicleAndReplan() -> Bool { travelMode == .motorcycle }
     func start(emulate: Bool) { startCount += 1; owner &+= 1; navigating = true }

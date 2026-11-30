@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct DeviceDashboardView: View {
     @ObservedObject var ble: BleLink
@@ -486,26 +487,68 @@ struct DeviceProductImage: View {
 
 struct NavigationStyleControls: View {
     @ObservedObject var settings: Settings
+    @State private var previewSheet: NavigationStylePreviewSheet.Target?
 
     var body: some View {
-        HStack(alignment: .center, spacing: 16) {
-            if MapStylePolicy.usesAreaDetails(settings.theme) {
-                NavigationStylePreview(theme: settings.theme, night: settings.paletteNight)
-                    .frame(width: 110, height: 110)
-            }
-            VStack(alignment: .leading, spacing: 10) {
-                Picker("导航风格", selection: $settings.theme) {
-                    ForEach(Settings.themeOrder, id: \.self) { theme in
-                        Text(Settings.themeName(theme)).tag(theme)
-                    }
+        VStack(spacing: 14) {
+            Picker("导航风格", selection: $settings.theme) {
+                ForEach(Settings.themeOrder, id: \.self) { theme in
+                    Text(Settings.themeName(theme)).tag(theme)
                 }
-                .pickerStyle(.menu)
-                .tint(AppPalette.accent)
-                .accessibilityIdentifier("display.style")
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .pickerStyle(.menu)
+            .tint(AppPalette.accent)
+            .accessibilityIdentifier("display.style")
+            Button { previewSheet = .current } label: {
+                NavigationStylePreview(theme: settings.theme, night: settings.paletteNight)
+                    .frame(width: 176, height: 176)
+                    .frame(maxWidth: .infinity)
+                    .overlay(alignment: .bottomTrailing) {
+                        Image(systemName: "arrow.up.left.and.arrow.down.right")
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(AppPalette.accent)
+                            .frame(width: 36, height: 36)
+                            .background(AppPalette.raised, in: Circle())
+                    }
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(NavigationStyleArtwork.label(theme: settings.theme, night: settings.paletteNight))
+            .accessibilityHint("放大预览")
+            .accessibilityIdentifier("display.style.preview")
         }
-        .padding(.vertical, MapStylePolicy.usesAreaDetails(settings.theme) ? 6 : 0)
+        .padding(.vertical, 8)
+        .sheet(item: $previewSheet) { _ in
+            NavigationStylePreviewSheet(settings: settings)
+        }
+    }
+}
+
+private enum NavigationStyleArtwork {
+    static func name(theme: Int, night: Bool) -> String? {
+        let prefix: String
+        switch theme {
+        case MapStylePolicy.original: prefix = "NavigationOriginal"
+        case MapStylePolicy.viceCity: prefix = "NavigationViceCity"
+        case MapStylePolicy.gta5: prefix = "NavigationGTA5"
+        case MapStylePolicy.neon: prefix = "NavigationNeon"
+        case MapStylePolicy.paper: prefix = "NavigationPaper"
+        case MapStylePolicy.minimal: prefix = "NavigationMinimal"
+        case MapStylePolicy.blueprint: prefix = "NavigationBlueprint"
+        case MapStylePolicy.pixel: prefix = "NavigationPixel"
+        case MapStylePolicy.radar: prefix = "NavigationRadar"
+        case MapStylePolicy.compass: prefix = "NavigationCompass"
+        case MapStylePolicy.dragonRadar: prefix = "NavigationDragonRadar"
+        case MapStylePolicy.floating: prefix = "NavigationFloating"
+        case MapStylePolicy.coast: prefix = "NavigationCoast"
+        case MapStylePolicy.gta6: prefix = "NavigationGTA6"
+        default: return nil
+        }
+        return prefix + (night ? "Night" : "Day")
+    }
+
+    static func label(theme: Int, night: Bool) -> String {
+        Settings.themeName(theme) + (night ? " 夜间预览" : " 白天预览")
     }
 }
 
@@ -514,13 +557,82 @@ private struct NavigationStylePreview: View {
     let night: Bool
 
     var body: some View {
-        Image((theme == MapStylePolicy.gta6 ? "NavigationGTA6" : "NavigationCoast") + (night ? "Night" : "Day"))
-            .interpolation(.high)
-            .resizable().scaledToFit()
-            .frame(maxWidth: 156)
-            .clipShape(Circle())
-            .accessibilityLabel(Settings.themeName(theme) + (night ? " 夜间预览" : " 白天预览"))
-            .accessibilityIdentifier("display.style.preview")
+        Group {
+            if let name = NavigationStyleArtwork.name(theme: theme, night: night),
+               let image = UIImage(named: name) {
+                Image(uiImage: image)
+                    .resizable().interpolation(.high).scaledToFit()
+            } else {
+                Circle().fill(AppPalette.raised)
+                    .overlay {
+                        VStack(spacing: 8) {
+                            Image(systemName: theme == MapStylePolicy.satellite ? "globe.asia.australia" : "map")
+                                .font(.system(size: 26, weight: .regular))
+                                .foregroundStyle(AppPalette.accent)
+                            Text(theme == MapStylePolicy.satellite ? "暂无静态预览" : "预览暂不可用")
+                                .font(.caption).foregroundStyle(AppPalette.secondary)
+                        }
+                        .padding(12)
+                    }
+            }
+        }
+        .aspectRatio(1, contentMode: .fit)
+        .compositingGroup()
+        .clipShape(Circle())
+        .accessibilityLabel(NavigationStyleArtwork.label(theme: theme, night: night))
+    }
+}
+
+private struct NavigationStylePreviewSheet: View {
+    enum Target: String, Identifiable {
+        case current
+        var id: String { rawValue }
+    }
+
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject var settings: Settings
+
+    var body: some View {
+        AppNavigationContainer {
+            Form {
+                Section {
+                    NavigationStylePreview(theme: settings.theme, night: settings.paletteNight)
+                        .frame(maxWidth: 466)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                        .accessibilityIdentifier("display.style.preview.large")
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                }
+                Section {
+                    Picker("导航风格", selection: $settings.theme) {
+                        ForEach(Settings.themeOrder, id: \.self) { theme in
+                            Text(Settings.themeName(theme)).tag(theme)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .accessibilityIdentifier("display.style.preview.selection")
+                    Picker("昼夜配色", selection: $settings.nightMode) {
+                        Text("自动").tag(0)
+                        Text("白天").tag(1)
+                        Text("夜间").tag(2)
+                    }
+                    .pickerStyle(.segmented)
+                    .accessibilityIdentifier("display.style.preview.palette")
+                }
+            }
+            .navigationTitle("导航风格")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { dismiss() }
+                        .accessibilityIdentifier("display.style.preview.close")
+                }
+            }
+            .tint(AppPalette.accent)
+            .appListSurface()
+        }
+        .appScreen().deviceSheetStyle()
     }
 }
 

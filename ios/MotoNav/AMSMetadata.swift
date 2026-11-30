@@ -1,5 +1,29 @@
 import Foundation
 
+enum MusicArtworkTransferPolicy {
+    static let headerBytes = 10
+    static let maxParts = 32
+    static let maxSide = 64
+    static let minSide = 32
+
+    static func side(maxWrite: Int) -> Int? {
+        let payload = maxWrite - headerBytes
+        guard payload >= 16 else { return nil }
+        for side in stride(from: maxSide, through: minSide, by: -1) {
+            if side * side * 2 <= payload * maxParts { return side }
+        }
+        return nil
+    }
+
+    static func partCount(side: Int, maxWrite: Int) -> Int? {
+        let payload = maxWrite - headerBytes
+        guard payload >= 16, (minSide...maxSide).contains(side) else { return nil }
+        let bytes = side * side * 2
+        let parts = (bytes + payload - 1) / payload
+        return parts <= maxParts ? parts : nil
+    }
+}
+
 /// Each screen connection must confirm the chosen media mode again. Capabilities
 /// are unsolicited notifications and may be lost before iOS finishes subscribing.
 /// Only re-send settings/snapshots; never toggle the mode or replay media keys.

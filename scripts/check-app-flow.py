@@ -96,20 +96,20 @@ def main():
         "testDeviceSettingsAndNotificationsRemainReachable",
     }
     test_names = re.findall(r"\bfunc (test\w+)\(", tests)
-    assert len(test_names) == len(set(test_names)) == 24, test_names
+    assert len(test_names) == len(set(test_names)) == 25, test_names
     assert legacy_tests.issubset(test_names), sorted(legacy_tests - set(test_names))
     for stale_route in ("tab.voice", "tab.keys", "tab.display"):
         assert stale_route not in tests, stale_route
     assert 'app.tabBars.buttons.count, 3' in tests
-    assert "summary['totalTestCount']==24" in capture
-    assert "summary['totalTestCount']==summary['passedTests']==24" in reuse
+    assert "summary['totalTestCount']==25" in capture
+    assert "summary['totalTestCount']==summary['passedTests']==25" in reuse
     assert "previewSourceHashes" in capture and "previewSourceHashes" in reuse
 
     scene_block = re.search(r"SCENES=\((.*?)\n\)", capture, re.S)
     assert scene_block is not None
     base_scenes = re.findall(r"\bpage-[a-z0-9-]+", scene_block.group(1))
     scenes = set(base_scenes) | {scene + "-night" for scene in base_scenes if "night" not in scene}
-    assert len(scenes) == 107, len(scenes)
+    assert len(scenes) == 115, len(scenes)
     print(json.dumps({
         "status": "PASS",
         "kind": "static source and preview contract check",

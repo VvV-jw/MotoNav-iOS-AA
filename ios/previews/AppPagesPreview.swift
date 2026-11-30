@@ -117,14 +117,23 @@ enum AppPageScenario {
         Settings.shared.nightMode = scene.contains("night") ? 2 : 1
         if scene.contains("style-coast") { Settings.shared.theme = 13 }
         else if scene.contains("style-gta6") { Settings.shared.theme = 14 }
+        else if scene.contains("style-floating") { Settings.shared.theme = 12 }
         else if scene.contains("gta") { Settings.shared.theme = 2 }
-        if ["page-home-search-flow", "page-home-map-point-test"].contains(baseScene) {
+        if scene.contains("style-floating") {
+            NaviBridge.shared.navigating = true
+            NaviBridge.shared.emulating = true
+            NaviBridge.shared.startCount = 0
+            NaviBridge.shared.stopCount = 0
+        }
+        if ["page-home-search-flow", "page-home-map-point-test", "page-home-place"].contains(baseScene) ||
+            scene.hasPrefix("page-search-") {
             Settings.shared.amapKey = "UI_TEST_ONLY"
         }
-        if scene.contains("home-bottom") {
+        if scene.contains("home-bottom") || scene.hasPrefix("page-search-") {
             History.shared.add(.init(name: "测试目的地", address: "合成样本，不含个人位置", lat:30, lng:120))
             Favorites.shared.add(.init(name: "测试常用地点", address: "合成样本", lat:30.01, lng:120.02))
         }
+        if scene.hasPrefix("page-search-results") { SearchService.shared.search("加油站") }
     }
 }
 
@@ -217,6 +226,11 @@ struct AppPagesScene: View {
         Group {
             if scene.hasPrefix("page-style-") {
                 NavigationStylePreviewHarness()
+            } else if scene.hasPrefix("page-search-") {
+                HomeSearchWorkspace(initialQuery: scene.contains("results") ? "加油站" : "",
+                    autofocus: false, initialSubmission: scene.contains("results"), onSelect: { _ in }, onRoute: { _ in })
+            } else if scene.hasPrefix("page-home-place") {
+                ContentView(previewPlace: .init(name: "测试补给站", address: "合成地点地址，不含个人位置", lat: 30.01, lng: 120.02))
             } else if scene.hasPrefix("page-journeys") {
                 JourneyListView { _ in }
             } else if scene.hasPrefix("page-vias-editor") {
@@ -252,6 +266,10 @@ struct AppPagesScene: View {
                         Text("测试导航调用：开始 \(navi.startCount) · 停止 \(navi.stopCount)")
                             .font(.caption2).foregroundColor(ContentView.sub).accessibilityIdentifier("preview-navigation-counts")
                     }
+                    if scene.contains("home-search-flow") || scene.contains("home-map-point-test") {
+                        Text("测试路线调用：规划 \(navi.planCount) · 开始 \(navi.startCount)")
+                            .font(.caption2).foregroundColor(ContentView.sub).accessibilityIdentifier("preview-home-plan-count")
+                    }
                 }
             }
         }.background(ContentView.bg)
@@ -261,6 +279,7 @@ struct AppPagesScene: View {
 private struct NavigationStylePreviewHarness: View {
     @ObservedObject private var settings = Settings.shared
     @ObservedObject private var ble = BleLink.shared
+    @ObservedObject private var navigation = NaviBridge.shared
 
     var body: some View {
         NavigationStack {
@@ -273,6 +292,8 @@ private struct NavigationStylePreviewHarness: View {
                     }.pickerStyle(.segmented).accessibilityIdentifier("style.preview.palette")
                     Text("主题指令：\(ble.lastThemeCommand)")
                         .font(.caption).accessibilityIdentifier("style.preview.command")
+                    Text("测试导航：\(navigation.navigating ? "正在导航" : "已停止") · 开始 \(navigation.startCount) · 停止 \(navigation.stopCount)")
+                        .font(.caption).accessibilityIdentifier("style.preview.navigation")
                 }.padding(20)
             }.navigationTitle("导航风格")
         }

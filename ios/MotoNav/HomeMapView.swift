@@ -14,7 +14,9 @@ struct HomeMapView: View {
     var sharedRoute: AmapShare.Route?
     var selectedRoute = -1
     var viaPoints: [JourneyPoint] = []
+    var topInset: CGFloat = 100
     var bottomInset: CGFloat = 245
+    var overviewRequest = UUID()
     var selectRoute: (Int) -> Void = { _ in }
     let choosePoint: (SearchService.Place) -> Void
     @State private var visible = true
@@ -53,7 +55,8 @@ struct HomeMapView: View {
                 HomeMapSurface(current: current, destination: destination, centerRequest: centerRequest,
                     night: settings.paletteNight, active: active && visible, oblique: oblique,
                     routes: routes, sharedRoute: sharedRoute, selectedRoute: selectedRoute,
-                    viaPoints: viaPoints, bottomInset: bottomInset, selectRoute: selectRoute,
+                    viaPoints: viaPoints, topInset: topInset, bottomInset: bottomInset,
+                    overviewRequest: overviewRequest, selectRoute: selectRoute,
                     choosePoint: choosePoint)
                 #endif
             }
@@ -75,7 +78,9 @@ private struct HomeMapSurface: UIViewRepresentable {
     let sharedRoute: AmapShare.Route?
     let selectedRoute: Int
     let viaPoints: [JourneyPoint]
+    let topInset: CGFloat
     let bottomInset: CGFloat
+    let overviewRequest: UUID
     let selectRoute: (Int) -> Void
     let choosePoint: (SearchService.Place) -> Void
 
@@ -117,6 +122,8 @@ private struct HomeMapSurface: UIViewRepresentable {
             map.removeAnnotation(pin); delegate.positionPin = nil
         }
         let destinationKey = destination?.id
+        let insetChanged = delegate.topInset != topInset || delegate.bottomInset != bottomInset
+        delegate.topInset = topInset; delegate.bottomInset = bottomInset
         if destinationKey != delegate.destinationKey, let destination = destination {
             let point = CLLocationCoordinate2D(latitude: destination.lat, longitude: destination.lng)
             if let pin = delegate.destinationPin {
@@ -162,11 +169,19 @@ private struct HomeMapSurface: UIViewRepresentable {
             if !overlays.isEmpty {
                 map.addOverlays(overlays)
                 if geometryChanged {
-                    let top = min(158, map.bounds.height * 0.24)
-                    let bottom = min(bottomInset, map.bounds.height * 0.44)
+                    let top = min(topInset, map.bounds.height * 0.3)
+                    let bottom = min(bottomInset, map.bounds.height * 0.48)
                     map.showOverlays(overlays, edgePadding: UIEdgeInsets(top: top, left: 26, bottom: bottom, right: 42), animated: true)
                 }
             }
+        }
+        if delegate.overviewRequest != overviewRequest || insetChanged {
+            if let overlays = map.overlays, !overlays.isEmpty {
+                map.showOverlays(overlays, edgePadding: UIEdgeInsets(
+                    top: min(topInset, map.bounds.height * 0.3), left: 26,
+                    bottom: min(bottomInset, map.bounds.height * 0.48), right: 42), animated: true)
+            }
+            delegate.overviewRequest = overviewRequest
         }
         // Do not fight a user panning the map on every GPS fix.
         if destinationKey != delegate.destinationKey, routes.isEmpty, let destination = destination {
@@ -201,6 +216,9 @@ private final class HomeMapDelegate: NSObject, MAMapViewDelegate {
     var pendingTap: DispatchWorkItem?
     private var recentPOI: (coordinate: CLLocationCoordinate2D, at: TimeInterval)?
     var centerRequest: UUID?
+    var overviewRequest: UUID?
+    var topInset: CGFloat?
+    var bottomInset: CGFloat?
     var centeredOnFix = false
     init(choosePoint: @escaping (SearchService.Place) -> Void) { self.choosePoint = choosePoint }
     var asDelegate: MAMapViewDelegate { self }
@@ -238,7 +256,7 @@ private final class HomeMapDelegate: NSObject, MAMapViewDelegate {
     }
     private func choose(_ coordinate: CLLocationCoordinate2D, name: String) {
         choosePoint(.init(name: name,
-            address: String(format: "%.5f, %.5f", coordinate.latitude, coordinate.longitude),
+            address: String(format: "地图坐标 · %.5f, %.5f", coordinate.latitude, coordinate.longitude),
             lat: coordinate.latitude, lng: coordinate.longitude))
     }
     private func nearestRoute(to coordinate: CLLocationCoordinate2D, on map: MAMapView) -> Int? {

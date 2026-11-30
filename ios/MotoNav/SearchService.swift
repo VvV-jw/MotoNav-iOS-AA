@@ -80,7 +80,7 @@ final class SearchService: NSObject, ObservableObject {
     }
 
     /// 按了“搜索”时调用（每按一次最多查一次高德）
-    func search(_ text: String) {
+    func search(_ text: String, around place: Place? = nil) {
         checkKeyChange()
         if api == nil { rebuildAPI() }
         let t = SearchRequestPolicy<Place>.normalized(text)
@@ -95,7 +95,14 @@ final class SearchService: NSObject, ObservableObject {
                 coordinate: .init(latitude: $0.coordinate.latitude, longitude: $0.coordinate.longitude),
                 timestamp: $0.timestamp, accuracy: $0.horizontalAccuracy, authorized: authorized)
         }
-        let nearby = SearchRequestPolicy<Place>.nearbyCoordinate(fix, now: now)
+        let nearby: SearchRequestPolicy<Place>.Coordinate?
+        if let place = place, place.lat.isFinite, place.lng.isFinite,
+           (-90...90).contains(place.lat), (-180...180).contains(place.lng) {
+            let wgs = MapGeo.gcjToWgs(place.lat, place.lng)
+            nearby = .init(latitude: wgs.lat, longitude: wgs.lng)
+        } else {
+            nearby = SearchRequestPolicy<Place>.nearbyCoordinate(fix, now: now)
+        }
         let ticket: SearchRequestPolicy<Place>.Ticket
         switch policy.begin(query: t, nearby: nearby, now: now) {
         case .empty:
@@ -252,6 +259,7 @@ final class LocationService: NSObject, ObservableObject, CLLocationManagerDelega
         let navi = NaviBridge.shared, guide = WebMotorSession.shared
         RideRecorder.shared.fix(fix); guide.onFix(fix)
         if navi.cruising { navi.onCruiseLocation(fix) }
+        else { navi.useLocationFallback(fix) }
         let owner: String?
         if navi.travelMode == .motorcycle, !navi.emulating, let current = navi.navigationOwner {
             owner = "sdk:\(current)"
