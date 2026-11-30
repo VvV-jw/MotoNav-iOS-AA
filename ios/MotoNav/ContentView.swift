@@ -497,6 +497,10 @@ struct ContentView: View {
             #if !MOTONAV_SCREENSHOTS
             gpxImportAction.font(.subheadline).foregroundStyle(AppPalette.accent)
             #endif
+            if homeTravelMode == 0 {
+                Text("高德摩托车算路为收费接口，需通过工单开通权限。未开通时，可在高德地图规划摩托车路线后复制分享链接回此处导入。GPX 仅跟随轨迹，偏航不会自动重算。")
+                    .font(.caption).foregroundColor(ContentView.sub)
+            }
             }
             if !shareStatus.isEmpty { Text(shareStatus).font(.footnote).foregroundColor(ContentView.sub) }
             if !search.status.isEmpty { Text(search.status).font(.footnote).foregroundColor(ContentView.sub) }
@@ -839,6 +843,11 @@ struct ContentView: View {
                 .keyboardType(.numberPad).textFieldStyle(.roundedBorder).accessibilityIdentifier("sdk.motorcycle.cc")
             Text("车牌与排量仅用于高德摩托车算路。")
                 .font(.caption).foregroundColor(ContentView.sub)
+            if let laneStatus = navi.motorcycleLaneNavigationStatus {
+                Text(laneStatus)
+                    .font(.caption).foregroundColor(ContentView.sub)
+                    .accessibilityIdentifier("sdk.motorcycle.lane-status")
+            }
             Button("按车辆信息重新规划") {
                 guard !navigationBlockedByCruise() else { return }
                 hideKeyboard()

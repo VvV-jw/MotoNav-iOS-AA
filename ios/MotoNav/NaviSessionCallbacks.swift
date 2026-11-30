@@ -106,6 +106,11 @@ final class NaviSessionCallbacks: NSObject {
         deliver { bridge in bridge.mnCameras(m, cams: cams) }
     }
 
+    @objc(driveManager:onLaneNavi:)
+    func mnLaneNavi(_ m: AMapNaviDriveManager, active: Bool) {
+        deliver { bridge in bridge.mnLaneNavi(m, active: active) }
+    }
+
     @objc(driveManager:showLaneBackInfo:laneSelectInfo:)
     func mnLaneShow(_ m: AMapNaviDriveManager, back: String?, select: String?) {
         deliver { bridge in bridge.mnLaneShow(m, back: back, select: select) }

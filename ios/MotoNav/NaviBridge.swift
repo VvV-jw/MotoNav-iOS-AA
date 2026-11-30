@@ -51,6 +51,7 @@ final class NaviBridge: NSObject, ObservableObject {
     private static let EMU_SPEEDS = [40, 60, 100, 120]
     // 调试信息
     @Published private(set) var laneRaw = "等待高德车道信息"
+    @Published private(set) var motorcycleLaneNavigationActive: Bool?
     @Published var camRaw = "（还没收到电子眼信息）"
     @Published var extraInfo = ""
     @Published var showArrived = false              // 刚到达目的地（手机和圆屏显示“已到达”4 秒）
@@ -69,6 +70,13 @@ final class NaviBridge: NSObject, ObservableObject {
     @Published private(set) var shareRoute: AmapShare.Route?
     struct Via { let name: String; let lat: Double; let lng: Double }
     var journeyDestination: JourneyPoint? { destLat.isNaN ? nil : .init(name: destinationName, lat: destLat, lng: destLng) }
+    var motorcycleLaneNavigationStatus: String? {
+        guard travelMode == .motorcycle, calculating || routeReady || navigating else { return nil }
+        guard let active = motorcycleLaneNavigationActive else { return "高德尚未返回本次路线的车道级状态" }
+        return active
+            ? "当前路段已进入高德车道级引导"
+            : "当前路段未进入高德车道级引导，可用性取决于账号授权和路段覆盖"
+    }
     var canSkipVia: Bool { navigating && shareRoute == nil && recoveryPassedVias < vias.count }
     var nextViaName: String { canSkipVia ? vias[recoveryPassedVias].name : "" }
     func explainDriveSkip() { extraInfo = "当前 SDK 引擎无法保证途中换站失败时继续原路线。请停车后结束导航，再编辑途经点并重新规划。" }
@@ -575,6 +583,7 @@ final class NaviBridge: NSObject, ObservableObject {
         }
         recoveryPassedVias = 0
         planFailed = false
+        motorcycleLaneNavigationActive = nil
         MapFeeder.shared.onNaviEnd()
         let holdingArrival = arrival.canClearArrival(arrival.generation)
         arrival.cancel(arrival.generation)
@@ -589,6 +598,9 @@ final class NaviBridge: NSObject, ObservableObject {
         }
         arrival.preparePlan()
         invalidateArrival()
+        let requestedMode = travelMode
+        motorcycleLaneNavigationActive = nil
+        manager.laneNaviEnabled = requestedMode == .motorcycle
         installCallbacks()
         lastRouteDoneAt = .distantPast
         guard NavigationRecoveryCheckpoint.Point(name: destinationName, lat: destLat, lng: destLng).isValid else { return }
@@ -598,7 +610,6 @@ final class NaviBridge: NSObject, ObservableObject {
         routeOptions = []; selectedRouteID = -1; shareMatch = ""
         let avoid = Settings.shared.avoidHighway
         plannedAvoidHighway = avoid
-        let requestedMode = travelMode
         let vehicle = recoverySDKVehicleOverride ?? SDKVehicle(mode: requestedMode,
             plate: Settings.shared.motorcyclePlate.trimmingCharacters(in: .whitespacesAndNewlines).uppercased(),
             cc: Settings.shared.motorcycleCC)
@@ -905,6 +916,7 @@ final class NaviBridge: NSObject, ObservableObject {
         camPts = []; cruiseCamPts = []; facPts = [:]; navFacPts = []; routeFacKey = ""; uiRemainM = 0; uiRemainS = 0
         laneRow = LaneGuidance.ActiveRow(); lastLaneMsg = ""; lastLaneSentAt = 0
         laneRaw = travelMode == .motorcycle ? "等待本次摩托车路线的高德车道信息" : "等待高德车道信息"
+        motorcycleLaneNavigationActive = nil
         lastTrafficMsg = ""; lastTrafficAt = .distantPast; gpsWeakSent = false
         uiSuggestMin = 0; suggestTimer?.invalidate(); suggestTimer = nil
         uiDir = ""; uiDist = -1; uiRoad = ""; extraInfo = ""
@@ -1699,6 +1711,11 @@ extension NaviBridge {
     }
 
     // 车道
+    func mnLaneNavi(_ m: AMapNaviDriveManager, active: Bool) {
+        guard m === manager, travelMode == .motorcycle else { return }
+        motorcycleLaneNavigationActive = active
+    }
+
     @objc(driveManager:showLaneBackInfo:laneSelectInfo:)
     func mnLaneShow(_ m: AMapNaviDriveManager, back: String?, select: String?) {
         guard m === manager, laneSessionActive else { return }

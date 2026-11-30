@@ -4,7 +4,7 @@ platform :ios, '15.0'
 
 target 'MotoNav' do
   use_frameworks!
-  pod 'AMapNavi'
+  pod 'AMapNavi', '11.3.300'
   pod 'AMapSearch'
 end
 

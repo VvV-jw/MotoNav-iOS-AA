@@ -97,6 +97,15 @@ struct NaviScreen: View {
                     if navi.travelMode == .motorcycle && !navi.emulating {
                         MotorcycleRestrictionBanner()
                     }
+                    if let laneStatus = navi.motorcycleLaneNavigationStatus {
+                        Text(laneStatus)
+                            .font(.caption.weight(.medium))
+                            .foregroundColor(NavigationPalette.text)
+                            .padding(.horizontal, 12).padding(.vertical, 8)
+                            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .accessibilityIdentifier("navigation.motorcycle.lane-status")
+                    }
                     if navi.uiLightDist >= 0 && !settings.clean {
                         Label("前方红绿灯 \(navi.uiLightDist) 米", systemImage: "trafficlight")
                             .font(.caption.weight(.semibold)).foregroundColor(NavigationPalette.text)

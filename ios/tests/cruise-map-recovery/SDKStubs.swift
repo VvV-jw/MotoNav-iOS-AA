@@ -25,6 +25,7 @@ final class BleLink {
     }
     static let shared = BleLink()
     var isReady = true
+    var gpxDisplaySupported = false
     var buildingsSupported = false
     var rasterCompressionSupported = false
     var mapBytesPerSecond: Double? = 10_000
@@ -37,6 +38,7 @@ final class BleLink {
     var maps: [Transfer] { transfers.filter { $0.type == 1 || $0.type == 3 } }
 
     func send(_ message: String) { commands.append(message) }
+    func sendOnce(_ message: String) { send(message) }
     func sendBulk(type: Int, id: Int, data: Data) {
         guard isReady else { return }
         if (type == 1 || type == 3) && bulkPending(type: type, id: id) { return }
@@ -74,7 +76,8 @@ final class BleLink {
         receipt = nil
     }
     func reset() {
-        isReady = true; buildingsSupported = false; rasterCompressionSupported = false
+        isReady = true; gpxDisplaySupported = false
+        buildingsSupported = false; rasterCompressionSupported = false
         mapBytesPerSecond = 10_000
         transfers.removeAll(); commands.removeAll(); cancellations = 0
         writer.reset(); receipt = nil

@@ -1,12 +1,12 @@
 PODS:
-  - AMapFoundation (1.8.2)
-  - AMapNavi (10.1.600):
-    - AMapFoundation (>= 1.8.2)
+  - AMapFoundation (1.9.5)
+  - AMapNavi (11.3.300):
+    - AMapFoundation (>= 1.9.5)
   - AMapSearch (9.7.5):
     - AMapFoundation (>= 1.8.0)
 
 DEPENDENCIES:
-  - AMapNavi
+  - AMapNavi (= 11.3.300)
   - AMapSearch
 
 SPEC REPOS:
@@ -16,10 +16,10 @@ SPEC REPOS:
     - AMapSearch
 
 SPEC CHECKSUMS:
-  AMapFoundation: 9885c48fc3a78fdfb84a0299a2293e56ea3c9fec
-  AMapNavi: 86bc5bd0100d2fb6a705d608c06b7e1299bd4d56
+  AMapFoundation: e3561d544295f0a59470cd1396985f5f7a15d8aa
+  AMapNavi: 63f58058794b105a64e9e768d0dd423ffef3bde0
   AMapSearch: 29224a399b56b17da1540e4312fc4d9dc37342bb
 
-PODFILE CHECKSUM: 6c781b2da166de9af78baffb480200f4f3acd13b
+PODFILE CHECKSUM: 6e4f58a946cb2dd5c7c212413fbb802b2a8128cc
 
 COCOAPODS: 1.16.2

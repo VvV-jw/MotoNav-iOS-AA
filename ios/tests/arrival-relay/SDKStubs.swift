@@ -38,6 +38,7 @@ final class NaviBridge {
     func mnNaviInfo(_ m: AMapNaviDriveManager, info n: AMapNaviInfo?) { calls.append("mnNaviInfo") }
     func mnLocation(_ m: AMapNaviDriveManager, location l: AMapNaviLocation?) { calls.append("mnLocation") }
     func mnCameras(_ m: AMapNaviDriveManager, cams: [AMapNaviCameraInfo]?) { calls.append("mnCameras") }
+    func mnLaneNavi(_ m: AMapNaviDriveManager, active: Bool) { calls.append(active ? "mnLaneNavi:active" : "mnLaneNavi:inactive") }
     func mnLaneShow(_ m: AMapNaviDriveManager, back: String?, select: String?) { calls.append("mnLaneShow") }
     func mnLaneHide(_ m: AMapNaviDriveManager) { calls.append("mnLaneHide") }
     func mnFacilities(_ m: AMapNaviDriveManager, list: [AMapNaviTrafficFacilityInfo]?) { calls.append("mnFacilities") }
