@@ -3,6 +3,7 @@ import Foundation
 @objc protocol AMapNaviDriveManagerDelegate {}
 @objc protocol AMapNaviDriveDataRepresentable {}
 final class AMapNaviDriveManager: NSObject {}
+final class AMapNaviRoute: NSObject {}
 final class AMapNaviSuggestChangeMainNaviRouteInfo: NSObject {}
 final class AMapNaviInfo: NSObject {}
 final class AMapNaviLocation: NSObject {}
@@ -33,6 +34,7 @@ final class NaviBridge {
     func mnJam(_ m: AMapNaviDriveManager) { calls.append("mnJam") }
     func mnGps(_ m: AMapNaviDriveManager, strength: Int) { calls.append("mnGps") }
     func mnSuggest(_ m: AMapNaviDriveManager, info s: AMapNaviSuggestChangeMainNaviRouteInfo?) { calls.append("mnSuggest") }
+    func mnNaviRoute(_ m: AMapNaviDriveManager, route: AMapNaviRoute?) { calls.append("mnNaviRoute") }
     func mnNaviInfo(_ m: AMapNaviDriveManager, info n: AMapNaviInfo?) { calls.append("mnNaviInfo") }
     func mnLocation(_ m: AMapNaviDriveManager, location l: AMapNaviLocation?) { calls.append("mnLocation") }
     func mnCameras(_ m: AMapNaviDriveManager, cams: [AMapNaviCameraInfo]?) { calls.append("mnCameras") }

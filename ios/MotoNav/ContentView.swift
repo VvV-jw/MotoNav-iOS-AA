@@ -1,6 +1,7 @@
 import SwiftUI
 import CoreLocation
 import AVFoundation
+import UniformTypeIdentifiers
 
 /// 版本：跟随 App 版本（见 Config.swift）
 ///
@@ -34,13 +35,19 @@ struct ContentView: View {
     @State private var showNavi = false
     @State private var showDebug = false
     @State private var showKeys = false                 // iOS v0.7 填写地图 Key 页面
-    private static var keyPrompted = false              // 这次打开 App 已经提醒过填 key 了
     @State private var shareBusy = false
     @State private var shareIntent = UUID()
     @State private var shareStatus = ""
     @State private var cruiseNote = ""
     @State private var showCruiseNavigationAlert = false
     @State private var addingVia = false               // 正在搜途经点
+
+    #if !MOTONAV_SCREENSHOTS
+    @State private var showGPXImporter = false
+    @State private var gpxCandidate: GPXRouteImport.Track?
+    @State private var showIndependentNavigation = false
+    @State private var openGPXAfterReview = false
+    #endif
 
     #if MOTONAV_SCREENSHOTS
     @State private var previewVoice = false
@@ -53,7 +60,6 @@ struct ContentView: View {
         _query = State(initialValue: previewDestination?.name ?? "")
         _homePanelExpanded = State(initialValue: previewDestination != nil || previewExpanded)
         _homeTravelMode = State(initialValue: previewTravelMode)
-        ContentView.keyPrompted = true
     }
     #endif
 
@@ -102,15 +108,18 @@ struct ContentView: View {
         }
         .sheet(isPresented: $showRides) { AppNavigationContainer { RideHistoryView() } }
         .fullScreenCover(isPresented: $showNavi) { NaviScreen() }
+        #if !MOTONAV_SCREENSHOTS
+        .fileImporter(isPresented: $showGPXImporter,
+                      allowedContentTypes: [UTType(importedAs: "com.topografix.gpx", conformingTo: .xml)],
+                      onCompletion: loadGPX)
+        .sheet(item: $gpxCandidate, onDismiss: openGPXNavigation) { track in
+            GPXRouteReview(track: track) { startGPX(track) }
+        }
+        .fullScreenCover(isPresented: $showIndependentNavigation) { IndependentNavigationView() }
+        #endif
         .sheet(isPresented: $showKeys) { KeySetupView() }
         .cruiseNavigationAlert(isPresented: $showCruiseNavigationAlert)
-        .onAppear {                                    // iOS v0.7 打开 App 时，高德或高德 key 没填就提醒一次
-            homeLocation.start()
-            if !ContentView.keyPrompted && settings.keysMissing {
-                ContentView.keyPrompted = true
-                showKeys = true
-            }
-        }
+        .onAppear { homeLocation.start() }
         .onOpenURL { url in                            // iOS v0.4 高德里“分享到 MotoNav”：motonav://share?t=分享的文字
             guard url.scheme == "motonav",
                   let t = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "t" })?.value
@@ -141,6 +150,12 @@ struct ContentView: View {
                     AppSettingsLabel(title: "导航语音", systemImage: "speaker.wave.2.fill", tint: .orange)
                 }
                 .accessibilityIdentifier("settings.voice")
+                NavigationLink {
+                    MotorcycleRestrictionsView()
+                } label: {
+                    AppSettingsLabel(title: "摩托车禁行提醒", systemImage: "exclamationmark.triangle.fill", tint: AppPalette.warning)
+                }
+                .accessibilityIdentifier("settings.motorcycleRestrictions")
                 NavigationLink {
                     Form {
                         DepartureReadinessView { showKeys = true }
@@ -300,6 +315,7 @@ struct ContentView: View {
             } else {
             Picker("出行方式", selection: Binding(get: { homeTravelMode }, set: { mode in
                 guard !routeSwitchBlocked, mode != homeTravelMode else { return }
+                cancelPendingImport()
                 homeTravelMode = mode; navi.clearPlan(); addingVia = false
                 if let point = dest, !needAmapKey() { navi.plan(toLat: point.lat, lng: point.lng, name: point.name, mode: sdkTravelMode) }
             })) {
@@ -315,6 +331,9 @@ struct ContentView: View {
                             guard !navigationBlockedByCruise() else { return }
                             navi.replan()
                         }.accessibilityIdentifier("home.plan")
+                        #if !MOTONAV_SCREENSHOTS
+                        if homeTravelMode == 0 { gpxImportAction }
+                        #endif
                     }
                 } else {
                     HStack(spacing: 8) {
@@ -327,6 +346,9 @@ struct ContentView: View {
                             Button { homePanelExpanded = true; pasteShare() } label: {
                                 Label("导入高德路线", systemImage: "doc.on.clipboard")
                             }
+                            #if !MOTONAV_SCREENSHOTS
+                            gpxImportAction
+                            #endif
                             Button { showRides = true } label: {
                                 Label("骑行轨迹", systemImage: "point.topleft.down.curvedto.point.bottomright.up")
                             }
@@ -378,7 +400,13 @@ struct ContentView: View {
                         .accessibilityIdentifier("navigation.resumeVoice")
                     }
                     Button("回到导航") {
-                        if independent.running { shareStatus = "请结束旧导航后重新规划路线"; page = 0; homePanelExpanded = true }
+                        if independent.running {
+                            #if !MOTONAV_SCREENSHOTS
+                            showIndependentNavigation = true
+                            #else
+                            page = 0
+                            #endif
+                        }
                         else { showNavi=true }
                     }.foregroundColor(AppPalette.text).accessibilityIdentifier("navigation.continue")
                 }.padding(12).background(Self.card).foregroundColor(AppPalette.text)
@@ -466,6 +494,9 @@ struct ContentView: View {
                 .font(.subheadline).foregroundColor(AppPalette.warning)
             }
             .disabled(shareBusy)
+            #if !MOTONAV_SCREENSHOTS
+            gpxImportAction.font(.subheadline).foregroundStyle(AppPalette.accent)
+            #endif
             }
             if !shareStatus.isEmpty { Text(shareStatus).font(.footnote).foregroundColor(ContentView.sub) }
             if !search.status.isEmpty { Text(search.status).font(.footnote).foregroundColor(ContentView.sub) }
@@ -728,6 +759,68 @@ struct ContentView: View {
         shareBusy = false
         navi.cancelRecoveryAttempt()
     }
+
+    #if !MOTONAV_SCREENSHOTS
+    private var gpxImportAction: some View {
+        Button(action: openGPXImporter) {
+            Label("导入 GPX 轨迹", systemImage: "point.topleft.down.curvedto.point.bottomright.up")
+        }
+        .disabled(shareBusy || routeSwitchBlocked)
+        .accessibilityIdentifier("home.gpx.import")
+    }
+
+    private func openGPXImporter() {
+        guard !routeSwitchBlocked else { return }
+        page = 0
+        homePanelExpanded = true
+        hideKeyboard()
+        shareStatus = ""
+        showGPXImporter = true
+    }
+
+    private func loadGPX(_ file: Result<URL, Error>) {
+        guard !routeSwitchBlocked else { return }
+        switch file {
+        case .success(let url):
+            cancelPendingImport()
+            shareBusy = true; shareStatus = "正在检查 GPX 轨迹…"
+            let intent = shareIntent
+            DispatchQueue.global(qos: .userInitiated).async {
+                let result = Result { try GPXRouteImport.readFile(url) }
+                DispatchQueue.main.async {
+                    guard intent == shareIntent else { return }
+                    shareBusy = false
+                    guard !routeSwitchBlocked else { shareStatus = "请结束当前行程后重新导入。"; return }
+                    switch result {
+                    case .success(let track): shareStatus = ""; gpxCandidate = track
+                    case .failure(let error): shareStatus = error.localizedDescription
+                    }
+                }
+            }
+        case .failure(let error):
+            guard (error as NSError).code != NSUserCancelledError else { return }
+            shareStatus = GPXRouteImport.Failure.unreadable.localizedDescription
+        }
+    }
+
+    private func startGPX(_ track: GPXRouteImport.Track) -> Bool {
+        guard gpxCandidate?.id == track.id, !routeSwitchBlocked,
+              homeLocation.authorization != .denied, homeLocation.authorization != .restricted,
+              independent.startFollowingGPX(track) else { return false }
+        homeLocation.start()
+        pickedPlace = nil; dest = nil; query = ""; homePanelExpanded = false
+        search.clear()
+        openGPXAfterReview = true
+        gpxCandidate = nil
+        return true
+    }
+
+    private func openGPXNavigation() {
+        guard openGPXAfterReview else { return }
+        openGPXAfterReview = false
+        showIndependentNavigation = independent.running || independent.arrived
+    }
+    #endif
 
     private var routeSwitchBlocked: Bool {
         navi.navigating || navi.cruising || navi.calculating || navi.recoveryBusy || navi.editingVias || independent.running || RoutePlanningGeneration.shared.isBusy

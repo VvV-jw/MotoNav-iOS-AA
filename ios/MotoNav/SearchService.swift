@@ -236,6 +236,7 @@ final class LocationService: NSObject, ObservableObject, CLLocationManagerDelega
 
     /// 巡航时打开：高精度、后台也继续
     func setPrecise(_ on: Bool) {
+        if !on { MotorcycleRestrictionStore.shared.clear() }
         lm.desiredAccuracy = on ? kCLLocationAccuracyBestForNavigation : kCLLocationAccuracyHundredMeters
         lm.distanceFilter = kCLDistanceFilterNone
         lm.activityType = on ? (WebMotorSession.shared.running && WebMotorSession.shared.route?.request.bicycle == true ? .fitness : .automotiveNavigation) : .other
@@ -247,13 +248,27 @@ final class LocationService: NSObject, ObservableObject, CLLocationManagerDelega
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         location = locations.last
         if !locations.isEmpty { locationError = "" }
-        if let l = locations.last { RideRecorder.shared.fix(l); WebMotorSession.shared.onFix(l) }
-        if NaviBridge.shared.cruising, let l = locations.last { NaviBridge.shared.onCruiseLocation(l) }
+        guard let fix = locations.last else { return }
+        let navi = NaviBridge.shared, guide = WebMotorSession.shared
+        RideRecorder.shared.fix(fix); guide.onFix(fix)
+        if navi.cruising { navi.onCruiseLocation(fix) }
+        let owner: String?
+        if navi.travelMode == .motorcycle, !navi.emulating, let current = navi.navigationOwner {
+            owner = "sdk:\(current)"
+        } else if guide.route?.request.bicycle == false, !guide.simulation, let current = guide.navigationOwner {
+            owner = "independent:\(current)"
+        } else {
+            owner = nil
+        }
+        MotorcycleRestrictionStore.shared.receive(fix, session: fullAccuracy ? owner : nil)
     }
 
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
         authorization = manager.authorizationStatus
         fullAccuracy = manager.accuracyAuthorization == .fullAccuracy
+        if !fullAccuracy || (authorization != .authorizedWhenInUse && authorization != .authorizedAlways) {
+            MotorcycleRestrictionStore.shared.clear()
+        }
         if manager.authorizationStatus == .authorizedWhenInUse || manager.authorizationStatus == .authorizedAlways {
             manager.startUpdatingLocation()
         }
@@ -261,6 +276,7 @@ final class LocationService: NSObject, ObservableObject, CLLocationManagerDelega
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
         locationError = "定位暂不可用，请等待位置更新"
+        MotorcycleRestrictionStore.shared.clear()
     }
 
     func readiness(at date: Date) -> LocationReadiness.Result {

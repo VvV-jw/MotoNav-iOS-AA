@@ -33,6 +33,8 @@ run_swift recalculation-notice -O ios/MotoNav/IndependentRecalculationNotice.swi
 run_swift pipeline-diagnostics -O ios/MotoNav/PipelineDiagnostics.swift ios/tests/pipeline-diagnostics/main.swift
 run_swift search-policy -O ios/MotoNav/SearchRequestPolicy.swift ios/tests/search-policy/main.swift
 run_swift route-flow -O ios/MotoNav/RouteFlowPolicy.swift ios/MotoNav/NavigationRecovery.swift ios/tests/route-flow/main.swift
+run_swift gpx-route-import -O ios/MotoNav/GPXRouteImport.swift ios/tests/gpx-route-import/main.swift
+run_swift motorcycle-restrictions -O ios/MotoNav/MotorcycleRestrictions.swift ios/tests/motorcycle-restrictions/main.swift
 run_swift offline-policy -O ios/MotoNav/OfflinePreparationPolicy.swift ios/tests/offline-policy/main.swift
 run_swift map-failure-policy -O ios/MotoNav/MapFailurePolicy.swift ios/tests/map-failure-policy/main.swift
 run_swift gta-service-gate -O ios/MotoNav/MapFailurePolicy.swift ios/MotoNav/GtaServiceGate.swift ios/tests/gta-service-gate/main.swift

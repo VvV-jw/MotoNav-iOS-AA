@@ -10,6 +10,61 @@ enum LaneGuidance {
     }
     static let clear = "#j"
 
+    struct ActiveRow {
+        struct Source {
+            let background: String
+            let selected: String
+        }
+        static let timeout: TimeInterval = 6
+        static let repeatInterval: TimeInterval = 2
+
+        private(set) var route: String?
+        private(set) var source: Source?
+        private var segment: Int?
+        private var updatedAt: TimeInterval?
+
+        mutating func changeRoute(to value: String?) -> Bool {
+            guard route != value else { return false }
+            route = value
+            segment = nil
+            clear()
+            return true
+        }
+
+        mutating func receive(background: String, selected: String, route: String, now: TimeInterval) {
+            _ = changeRoute(to: route)
+            source = Source(background: background, selected: selected)
+            // Lane-show may precede the progress callback for the new segment.
+            // Bind that new row to the next real progress, never the prior one.
+            segment = nil
+            updatedAt = now
+        }
+
+        /// Only a real SDK progress callback can extend the existing row.
+        mutating func update(route: String, segment value: Int, now: TimeInterval) -> Bool {
+            let hadRow = source != nil
+            _ = changeRoute(to: route)
+            _ = expire(now: now)
+            if value >= 0 && value != NSNotFound {
+                if let segment = segment, segment != value { clear() }
+                segment = value
+                if source != nil { updatedAt = now }
+            }
+            return hadRow && source == nil
+        }
+
+        mutating func expire(now: TimeInterval) -> Bool {
+            guard let updatedAt = updatedAt, now - updatedAt >= Self.timeout else { return false }
+            clear()
+            return true
+        }
+
+        mutating func clear() {
+            source = nil
+            updatedAt = nil
+        }
+    }
+
     static func encode(background: String, selected: String, blankUnsupported: Bool = false) -> Encoded {
         func unavailable(_ reason: String) -> Encoded {
             Encoded(packet: clear, count: 0, diagnostic: reason)
@@ -56,6 +111,9 @@ enum LaneGuidance {
                 return unavailable("高德车道编码暂不支持，已收起以免指错车道")
             }
             encoded += String(b, radix: 16) + String(f, radix: 16)
+        }
+        if blanks == bg.count {
+            return Encoded(packet: clear, count: bg.count, diagnostic: "已收到高德车道 \(bg.count) 条，圆屏无法准确显示，已收起")
         }
         return Encoded(packet: "#j," + encoded, count: bg.count,
             diagnostic: "已收到高德车道 \(bg.count) 条" + (blanks > 0 ? "，\(blanks) 条方向无法准确显示，已保留空位" : ""))

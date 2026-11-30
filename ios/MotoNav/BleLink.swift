@@ -275,13 +275,18 @@ final class BleLink: NSObject, ObservableObject {
             lastState = lastState.filter { keep.contains($0.key) }
             stateOrder = stateOrder.filter { keep.contains($0) }
             lastImg.removeAll()
-            queue.removeAll { $0.key?.hasPrefix("B") == true }
+            queue.removeAll { $0.key?.hasPrefix("B") == true || $0.key == LaneGuidance.clear }
         }
-        if k != "P" {
+        // Lane rows are session scoped: NaviBridge re-encodes its live row when
+        // the link is ready instead of replaying it as an unbounded BLE state.
+        if k == LaneGuidance.clear && !isReady { return }
+        if k != "P" && k != LaneGuidance.clear {
             if lastState[k] == nil { stateOrder.append(k) }
             lastState[k] = msg
         }
         enqueue(k, Data(msg.utf8))
+        // NAV coalesces C with the first new turn; keep its lane reset explicit.
+        if msg == "C", isReady { enqueue(LaneGuidance.clear, Data(LaneGuidance.clear.utf8)) }
         if k == "#t", let text = navigationRoadText,
            let value = msg.split(separator: ",").dropFirst().first, let theme = Int(value),
            navigationRoadFloating != MapStylePolicy.usesNativeRoadText(theme) {
@@ -568,6 +573,7 @@ final class BleLink: NSObject, ObservableObject {
         pump()
         Settings.shared.pushAll()
         requestBuildingCapability()
+        NaviBridge.shared.resendActiveLanes()
         MapFeeder.shared.resendAll()                    // 圆屏可能重启过：地图块和路线重发
     }
 }
@@ -736,7 +742,12 @@ extension BleLink: CBCentralManagerDelegate, CBPeripheralDelegate {
         if device.receivePower(s) { return }
         if notificationLink.receive(s) { return }
         if s == "U,1", !verified {
-            verified = true; buildingProbe.reset(); rasterProbe.reset(); laneProbe.reset(); requestBuildingCapability(); Settings.shared.pushAll(); MapFeeder.shared.resendAll(); return
+            verified = true; buildingProbe.reset(); rasterProbe.reset(); laneProbe.reset()
+            requestBuildingCapability()
+            Settings.shared.pushAll()
+            NaviBridge.shared.resendActiveLanes()
+            MapFeeder.shared.resendAll()
+            return
         }
         if s == "CAP,HID,1" {
             mediaHIDSupported = true
@@ -754,7 +765,7 @@ extension BleLink: CBCentralManagerDelegate, CBPeripheralDelegate {
             return
         }
         if s == "CAP,LN0,1" {
-            if !laneBlankSupported { laneBlankSupported = true; NaviBridge.shared.refreshLanesForCapability() }
+            if !laneBlankSupported { laneBlankSupported = true; NaviBridge.shared.resendActiveLanes() }
             return
         }
         if s == "CAP,LYR,1" {

@@ -1,5 +1,8 @@
 import SwiftUI
 import CoreLocation
+#if !MOTONAV_SCREENSHOTS
+import MapKit
+#endif
 
 enum IndependentMode: String, CaseIterable, Identifiable {
     case motorcycle="摩托车", bicycle="自行车"
@@ -268,7 +271,7 @@ struct IndependentNavigationView: View {
     var body: some View {
         GeometryReader { geometry in
         ZStack(alignment:.top){
-            if let route=guide.route {MotorMap(route:route,position:guide.position,overview:guide.overview,bearing:guide.bearing).ignoresSafeArea()}
+            navigationMap
             VStack(spacing:10){
                 guidanceHeader(maxHeight: geometry.size.height * 0.33)
                     .background(RoundedRectangle(cornerRadius:18).fill(NavigationPalette.surface.opacity(0.97)))
@@ -279,8 +282,12 @@ struct IndependentNavigationView: View {
                         Text("\(guide.speed)").font(.system(size:28,weight:.bold))+Text(" km/h").font(.caption)
                         Spacer()
                         VStack(alignment:.trailing,spacing:2){
-                            Text("剩余 \(NaviBridge.distText(guide.remaining))").font(.subheadline.bold())
-                            Text("约 \(NaviBridge.durText(guide.remainingSeconds))").font(.caption)
+                            if !followingGPX || guide.position != nil {
+                                Text("剩余 \(NaviBridge.distText(guide.remaining))").font(.subheadline.bold())
+                            }
+                            if !followingGPX {
+                                Text("约 \(NaviBridge.durText(guide.remainingSeconds))").font(.caption)
+                            }
                         }
                     }
                     if let distance = metadata.lightDistance {
@@ -288,6 +295,7 @@ struct IndependentNavigationView: View {
                             .font(.caption).frame(maxWidth:.infinity,alignment:.leading)
                     }
                     if !guide.skipStatus.isEmpty {Text(guide.skipStatus).font(.caption).foregroundColor(NavigationPalette.warning)}
+                    MotorcycleRestrictionBanner()
                     if dynamicTypeSize >= .xxLarge {
                         voiceAction
                         HStack(spacing:8) { overviewAction; moreAction }
@@ -336,6 +344,27 @@ struct IndependentNavigationView: View {
         .confirmationDialog("跳过下一站？",isPresented:$confirmSkip){Button("跳过并重新规划"){guide.skipNextVia(expected:pendingSkip)};Button("继续原路线",role:.cancel){}}message:{Text("新路线成功且位置、行程仍匹配后才替换；失败继续原导航。")}
         .alert("结束导航？",isPresented:$confirmExit){Button("结束",role:.destructive){if guide.stop(ifOwner:pendingExit){guide.arrived=false;dismiss()}};Button("继续导航",role:.cancel){}}
     }
+    private var followingGPX: Bool {
+        #if MOTONAV_SCREENSHOTS
+        false
+        #else
+        guide.route?.isGPX == true
+        #endif
+    }
+    @ViewBuilder private var navigationMap: some View {
+        #if !MOTONAV_SCREENSHOTS
+        if let track = guide.gpxTrack {
+            GPXTrackMap(track: track, position: guide.gpxPosition, overview: guide.overview, inNavigation: true)
+                .ignoresSafeArea()
+        } else if let route = guide.route {
+            MotorMap(route:route,position:guide.position,overview:guide.overview,bearing:guide.bearing).ignoresSafeArea()
+        }
+        #else
+        if let route = guide.route {
+            MotorMap(route:route,position:guide.position,overview:guide.overview,bearing:guide.bearing).ignoresSafeArea()
+        }
+        #endif
+    }
     @ViewBuilder private func guidanceHeader(maxHeight: CGFloat) -> some View {
         if dynamicTypeSize.isAccessibilitySize {
             ScrollView { guidanceText }.frame(maxHeight: maxHeight)
@@ -346,11 +375,18 @@ struct IndependentNavigationView: View {
     private var guidanceText: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .center, spacing: 12) {
-                Image(systemName: arrow).font(.system(size: 32, weight: .bold)).frame(width: 40)
+                Image(systemName: followingGPX ? "point.topleft.down.curvedto.point.bottomright.up" : arrow)
+                    .font(.system(size: 32, weight: .bold)).frame(width: 40)
+                    .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(NaviBridge.distText(guide.turnMetres)).font(.system(size: 27, weight: .heavy))
-                    Text(guide.instruction).font(.headline)
-                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
+                    if followingGPX {
+                        Text(guide.route?.request.end.name ?? "GPX 轨迹").font(.headline)
+                            .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
+                    } else {
+                        Text(NaviBridge.distText(guide.turnMetres)).font(.system(size: 27, weight: .heavy))
+                        Text(guide.instruction).font(.headline)
+                            .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
+                    }
                 }
                 Spacer(minLength: 0)
             }
@@ -385,3 +421,178 @@ struct IndependentNavigationView: View {
         switch guide.turnDirection {case "L":return "arrow.turn.up.left";case "R":return "arrow.turn.up.right";case "SL":return "arrow.up.left";case "SR":return "arrow.up.right";case "U":return "arrow.uturn.down";default:return "arrow.up"}
     }
 }
+
+#if !MOTONAV_SCREENSHOTS
+struct GPXRouteReview: View {
+    let track: GPXRouteImport.Track
+    var onStart: () -> Bool
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var location = LocationService.shared
+    @ObservedObject private var ble = BleLink.shared
+    @ObservedObject private var settings = Settings.shared
+    @State private var couldNotStart = false
+
+    private var hasDeniedLocation: Bool {
+        location.authorization == .denied || location.authorization == .restricted
+    }
+
+    var body: some View {
+        AppNavigationContainer {
+            Form {
+                Section {
+                    GPXTrackMap(track: track, position: nil, overview: true)
+                        .frame(height: 238)
+                        .listRowInsets(EdgeInsets())
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(track.name).font(.headline)
+                        Text(NaviBridge.distText(Int(track.meters))).font(.subheadline).foregroundStyle(AppPalette.secondary)
+                    }
+                }
+                Section {
+                    Label(ble.isReady && settings.mapOn ? "圆屏可同步轨迹" : (ble.isReady ? "圆屏地图已关闭" : "仅在手机显示"),
+                          systemImage: ble.isReady && settings.mapOn ? "checkmark.circle" : "info.circle")
+                        .foregroundStyle(AppPalette.secondary)
+                    if hasDeniedLocation {
+                        Label("需要在系统设置中允许定位", systemImage: "location.slash")
+                            .foregroundStyle(AppPalette.warning)
+                    }
+                    if couldNotStart {
+                        Text("暂时无法开始，请结束当前行程后重试。").foregroundStyle(AppPalette.warning)
+                    }
+                } footer: {
+                    Text("仅跟随文件中的轨迹，不提供在线算路或偏航重算。请以实际交通标志为准。")
+                }
+                Section {
+                    Button {
+                        couldNotStart = !onStart()
+                    } label: {
+                        Label("开始跟线", systemImage: "location.fill")
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                    }
+                    .disabled(hasDeniedLocation)
+                    .accessibilityIdentifier("home.gpx.start")
+                }
+            }
+            .navigationTitle("确认 GPX 轨迹")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } } }
+            .appListSurface().appScreen()
+        }
+    }
+}
+
+/// Uses WGS84 for the phone display and does not ask a map provider to route.
+private struct GPXTrackMap: UIViewRepresentable {
+    let track: GPXRouteImport.Track
+    let position: GPXRouteImport.Point?
+    let overview: Bool
+    var inNavigation = false
+
+    final class Coordinator: NSObject, MKMapViewDelegate {
+        var displayedTrack: UUID?
+        var line: MKPolyline?
+        var rider: MKPointAnnotation?
+        var lastPosition: GPXRouteImport.Point?
+        var wasOverview: Bool?
+
+        func mapView(_ mapView: MKMapView, rendererFor overlay: MKOverlay) -> MKOverlayRenderer {
+            guard let polyline = overlay as? MKPolyline else { return MKOverlayRenderer(overlay: overlay) }
+            let renderer = MKPolylineRenderer(polyline: polyline)
+            renderer.strokeColor = .systemBlue
+            renderer.lineWidth = 5
+            renderer.lineJoin = .round
+            renderer.lineCap = .round
+            return renderer
+        }
+
+        func mapView(_ mapView: MKMapView, viewFor annotation: MKAnnotation) -> MKAnnotationView? {
+            guard let point = annotation as? MKPointAnnotation else { return nil }
+            let isRider = rider === point
+            let identifier = isRider ? "gpx.rider" : "gpx.endpoint"
+            let view = (mapView.dequeueReusableAnnotationView(withIdentifier: identifier) as? MKMarkerAnnotationView)
+                ?? MKMarkerAnnotationView(annotation: point, reuseIdentifier: identifier)
+            view.annotation = point
+            view.glyphImage = UIImage(systemName: isRider ? "location.fill" : (point.title == "起点" ? "circle.fill" : "flag.fill"))
+            view.markerTintColor = isRider ? .systemBlue : (point.title == "起点" ? .systemGreen : .systemOrange)
+            view.canShowCallout = true
+            return view
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> MKMapView {
+        let map = MKMapView()
+        map.delegate = context.coordinator
+        map.mapType = .mutedStandard
+        map.showsBuildings = false
+        map.pointOfInterestFilter = .excludingAll
+        map.accessibilityIdentifier = "navigation.gpx.map"
+        return map
+    }
+
+    func updateUIView(_ map: MKMapView, context: Context) {
+        let coordinator = context.coordinator
+        if coordinator.displayedTrack != track.id {
+            let coords = track.points.map { coordinate($0) }
+            guard let first = coords.first, let last = coords.last else { return }
+            map.removeOverlays(map.overlays)
+            map.removeAnnotations(map.annotations)
+            let line = MKPolyline(coordinates: coords, count: coords.count)
+            coordinator.line = line
+            coordinator.displayedTrack = track.id
+            coordinator.rider = nil
+            coordinator.lastPosition = nil
+            coordinator.wasOverview = nil
+            map.addOverlay(line, level: .aboveRoads)
+            map.addAnnotations([marker("起点", first), marker("终点", last)])
+        }
+        if position != coordinator.lastPosition {
+            if let position {
+                let coord = coordinate(position)
+                if let rider = coordinator.rider { rider.coordinate = coord }
+                else {
+                    let rider = marker("当前位置", coord)
+                    coordinator.rider = rider
+                    map.addAnnotation(rider)
+                }
+            } else if let rider = coordinator.rider {
+                map.removeAnnotation(rider)
+                coordinator.rider = nil
+            }
+        }
+        let showWholeTrack = overview || position == nil
+        if coordinator.wasOverview != showWholeTrack {
+            coordinator.wasOverview = showWholeTrack
+            if showWholeTrack, let line = coordinator.line {
+                let padding = UIEdgeInsets(top: inNavigation ? 104 : 28, left: 25,
+                                           bottom: inNavigation ? 132 : 28, right: 25)
+                let bounds = line.boundingMapRect
+                let margin = MKMapPointsPerMeterAtLatitude(track.points[0].latitude) * 40
+                map.setVisibleMapRect(bounds.insetBy(dx: -margin, dy: -margin), edgePadding: padding, animated: false)
+            } else if let position {
+                map.setRegion(MKCoordinateRegion(center: coordinate(position), latitudinalMeters: 750,
+                                                 longitudinalMeters: 750), animated: false)
+            }
+        } else if !showWholeTrack, let position, position != coordinator.lastPosition {
+            let center = coordinate(position)
+            let pixel = map.convert(center, toPointTo: map)
+            if !map.bounds.insetBy(dx: map.bounds.width * 0.3, dy: map.bounds.height * 0.3).contains(pixel) {
+                map.setCenter(center, animated: false)
+            }
+        }
+        coordinator.lastPosition = position
+    }
+
+    private func coordinate(_ point: GPXRouteImport.Point) -> CLLocationCoordinate2D {
+        CLLocationCoordinate2D(latitude: point.latitude, longitude: point.longitude)
+    }
+
+    private func marker(_ title: String, _ coordinate: CLLocationCoordinate2D) -> MKPointAnnotation {
+        let pin = MKPointAnnotation()
+        pin.title = title
+        pin.coordinate = coordinate
+        return pin
+    }
+}
+#endif

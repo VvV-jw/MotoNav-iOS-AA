@@ -7,6 +7,9 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		A32C00000000000000000001 /* GPXRouteImport.swift in Sources */ = {isa = PBXBuildFile; fileRef = C32C00000000000000000001 /* GPXRouteImport.swift */; };
+		A32C00000000000000000002 /* MotorcycleRestrictions.swift in Sources */ = {isa = PBXBuildFile; fileRef = C32C00000000000000000002 /* MotorcycleRestrictions.swift */; };
+		A32C00000000000000000003 /* MotorcycleRestrictionsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C32C00000000000000000003 /* MotorcycleRestrictionsView.swift */; };
 		A25C00000000000000000001 /* RoundDeviceState.swift in Sources */ = {isa = PBXBuildFile; fileRef = C25C00000000000000000001 /* RoundDeviceState.swift */; };
 		A25C00000000000000000002 /* DeviceDashboardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C25C00000000000000000002 /* DeviceDashboardView.swift */; };
 		A24C00000000000000000001 /* NotificationLinkState.swift in Sources */ = {isa = PBXBuildFile; fileRef = C24C00000000000000000001 /* NotificationLinkState.swift */; };
@@ -122,6 +125,9 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		C32C00000000000000000001 /* GPXRouteImport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GPXRouteImport.swift; sourceTree = "<group>"; };
+		C32C00000000000000000002 /* MotorcycleRestrictions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MotorcycleRestrictions.swift; sourceTree = "<group>"; };
+		C32C00000000000000000003 /* MotorcycleRestrictionsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MotorcycleRestrictionsView.swift; sourceTree = "<group>"; };
 		C25C00000000000000000001 /* RoundDeviceState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoundDeviceState.swift; sourceTree = "<group>"; };
 		C25C00000000000000000002 /* DeviceDashboardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceDashboardView.swift; sourceTree = "<group>"; };
 		C24C00000000000000000001 /* NotificationLinkState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationLinkState.swift; sourceTree = "<group>"; };
@@ -277,6 +283,9 @@
 		B99DD224F5F136EEECD25C17 /* MotoNav */ = {
 			isa = PBXGroup;
 			children = (
+				C32C00000000000000000001 /* GPXRouteImport.swift */,
+				C32C00000000000000000002 /* MotorcycleRestrictions.swift */,
+				C32C00000000000000000003 /* MotorcycleRestrictionsView.swift */,
 				C2CE4AF7E96EBEE385171289 /* LaneGuidance.swift */,
 				6DB825E55908A1135710FBD1 /* NavigationPalette.swift */,
 				0F67255EEBF49FC3E41E7B1B /* RouteTrafficLights.swift */,
@@ -533,6 +542,9 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A32C00000000000000000001 /* GPXRouteImport.swift in Sources */,
+				A32C00000000000000000002 /* MotorcycleRestrictions.swift in Sources */,
+				A32C00000000000000000003 /* MotorcycleRestrictionsView.swift in Sources */,
 				F51EB7957D1C5D84836CABDD /* LaneGuidance.swift in Sources */,
 				6E9313EA6825154201F44B43 /* NavigationPalette.swift in Sources */,
 				11C2AD0A0E06198B2CDB0222 /* RouteTrafficLights.swift in Sources */,
@@ -638,7 +650,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 31;
+				CURRENT_PROJECT_VERSION = 32;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = arm64;
@@ -649,7 +661,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.15.31;
+				MARKETING_VERSION = 0.15.32;
 				PRODUCT_BUNDLE_IDENTIFIER = com.example.motonav;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -723,7 +735,7 @@
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 31;
+				CURRENT_PROJECT_VERSION = 32;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = MotoNavShare/Info.plist;
@@ -733,7 +745,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 0.15.31;
+				MARKETING_VERSION = 0.15.32;
 				PRODUCT_BUNDLE_IDENTIFIER = com.example.motonav.share;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
@@ -748,7 +760,7 @@
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 31;
+				CURRENT_PROJECT_VERSION = 32;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = MotoNavShare/Info.plist;
@@ -758,7 +770,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 0.15.31;
+				MARKETING_VERSION = 0.15.32;
 				PRODUCT_BUNDLE_IDENTIFIER = com.example.motonav.share;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
@@ -775,7 +787,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 31;
+				CURRENT_PROJECT_VERSION = 32;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = arm64;
@@ -786,7 +798,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.15.31;
+				MARKETING_VERSION = 0.15.32;
 				PRODUCT_BUNDLE_IDENTIFIER = com.example.motonav;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;

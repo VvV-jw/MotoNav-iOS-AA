@@ -22,6 +22,7 @@ production = [
     'AppPalette.swift',
     'HomeMapView.swift', 'NavigationPalette.swift',
     'LaneGuidance.swift',
+    'MotorcycleRestrictions.swift', 'MotorcycleRestrictionsView.swift',
     'AudioControlsView.swift', 'CallState.swift', 'SpeechVolumePolicy.swift',
     'NotificationSettingsView.swift', 'NotificationLinkState.swift',
     'DeviceDashboardView.swift', 'RoundDeviceState.swift', 'MapStylePolicy.swift',

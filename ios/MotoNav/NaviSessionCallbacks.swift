@@ -86,6 +86,11 @@ final class NaviSessionCallbacks: NSObject {
         deliver { bridge in bridge.mnSuggest(m, info: s) }
     }
 
+    @objc(driveManager:updateNaviRoute:)
+    func mnNaviRoute(_ m: AMapNaviDriveManager, route: AMapNaviRoute?) {
+        deliver { bridge in bridge.mnNaviRoute(m, route: route) }
+    }
+
     @objc(driveManager:updateNaviInfo:)
     func mnNaviInfo(_ m: AMapNaviDriveManager, info n: AMapNaviInfo?) {
         deliver { bridge in bridge.mnNaviInfo(m, info: n) }

@@ -30,6 +30,7 @@ final class DriveViewController: NSObject, ObservableObject {
     func moreTapped(_ v: AMapNaviDriveView) { showMore = true }
 
     var isOverview: Bool { view?.showMode == .overview }
+    func showOverview() { view?.showMode = .overview }
     func toggleOverview() {
         guard let v = view else { return }
         v.showMode = v.showMode == .overview ? .carPositionLocked : .overview
@@ -84,7 +85,7 @@ struct NaviScreen: View {
                         Text("发现更快路线，能省约 \(navi.uiSuggestMin) 分钟")
                             .font(.subheadline).foregroundColor(NavigationPalette.text)
                         Spacer()
-                        Button("换这条") { navi.acceptSuggest() }
+                        Button("查看备选路线") { drive.showOverview(); navi.clearSuggest() }
                             .font(.headline).foregroundColor(NavigationPalette.driveAccent)
                         Button("不用") { navi.clearSuggest() }
                             .font(.subheadline).foregroundColor(NavigationPalette.secondary)
@@ -93,6 +94,9 @@ struct NaviScreen: View {
                     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
                 }
                 if !navi.showArrived {
+                    if navi.travelMode == .motorcycle && !navi.emulating {
+                        MotorcycleRestrictionBanner()
+                    }
                     if navi.uiLightDist >= 0 && !settings.clean {
                         Label("前方红绿灯 \(navi.uiLightDist) 米", systemImage: "trafficlight")
                             .font(.caption.weight(.semibold)).foregroundColor(NavigationPalette.text)

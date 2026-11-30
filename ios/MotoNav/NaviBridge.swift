@@ -15,7 +15,7 @@ import CoreLocation
 ///   · 车道 "#j,…"；前方红绿灯距离 "#g,米"（300 米内）
 ///   · 测速牌按车速提前提醒（500~1000 米），按位置跟踪到经过为止；前方 1 公里电子眼画在小地图上 "#c,…"
 ///   · 小地图：位置 "#p"、路线和路上红绿灯（MapFeeder）、路况颜色 "#u"
-///   · GPS 信号弱 "#x"、更快路线 "#h"（导航画面上可以一键切换）、拥堵重算也显示“重新规划中”
+///   · GPS 信号弱 "#x"、更快路线 "#h"（导航画面中查看备选路线）、拥堵重算也显示“重新规划中”
 /// - iOS v0.3：
 ///   · 一次规划最多 3 条路线（躲避拥堵），可选“不走高速”，界面上对比后选一条
 ///   · 按导入的高德分享路线规划（沿路挑途经点，见 AmapShare.swift），偏航后按原路线回去（ShareGuide）
@@ -50,7 +50,7 @@ final class NaviBridge: NSObject, ObservableObject {
     @Published private(set) var emuSpeed = 60
     private static let EMU_SPEEDS = [40, 60, 100, 120]
     // 调试信息
-    @Published var laneRaw = "（还没收到车道信息）"
+    @Published private(set) var laneRaw = "等待高德车道信息"
     @Published var camRaw = "（还没收到电子眼信息）"
     @Published var extraInfo = ""
     @Published var showArrived = false              // 刚到达目的地（手机和圆屏显示“已到达”4 秒）
@@ -404,13 +404,12 @@ final class NaviBridge: NSObject, ObservableObject {
     private var routeFacKey = ""
     private var navFacPts: [MapPt] = []
     // 车道、路况、GPS、更快路线
+    private var laneRow = LaneGuidance.ActiveRow()
     private var lastLaneMsg = ""
-    private var lastLaneSource: (back: String, select: String)?
-    private var lastLaneSentAt = Date.distantPast
+    private var lastLaneSentAt: TimeInterval = 0
     private var lastTrafficMsg = ""
     private var lastTrafficAt = Date.distantPast
     private var gpsWeakSent = false
-    private weak var suggestRoute: AMapNaviRoute?
     private var suggestTimer: Timer?
 
     /// 测速提前提醒：按车速留出约 20 秒反应时间，最少 500 米，最多 1000 米
@@ -722,13 +721,18 @@ final class NaviBridge: NSObject, ObservableObject {
 
     /// 选一条路线（开始导航时用这条）
     func select(routeID: Int) {
-        selectedRouteID = routeID
-        if let group = plannedGroup { _ = group.selectNaviRoute(withRouteID: routeID) }
-        else { _ = manager.selectNaviRoute(withRouteID: routeID) }
-        if let o = routeOptions.first(where: { $0.id == routeID }) {
-            routeSummary = "\(NaviBridge.distText(o.length))，约 \(NaviBridge.durText(o.timeS))"
-            MapFeeder.shared.prepareRoute(key: "selected-\(routeID)", coords: o.coords.map { (lat: $0.latitude, lng: $0.longitude) })
+        guard routeReady, !navigating, !cruising,
+              let o = routeOptions.first(where: { $0.id == routeID }) else { return }
+        let selected: Bool
+        if let group = plannedGroup {
+            selected = (group.naviRouteID == routeID && group.naviRoute != nil) || group.selectNaviRoute(withRouteID: routeID)
+        } else {
+            selected = (manager.naviRouteID == routeID && manager.naviRoute != nil) || manager.selectNaviRoute(withRouteID: routeID)
         }
+        guard selected else { info = "高德未能选中这条路线，请重试"; return }
+        selectedRouteID = routeID
+        routeSummary = "\(NaviBridge.distText(o.length))，约 \(NaviBridge.durText(o.timeS))"
+        MapFeeder.shared.prepareRoute(key: "selected-\(routeID)", coords: o.coords.map { (lat: $0.latitude, lng: $0.longitude) })
         checkShareMatch()
     }
 
@@ -757,7 +761,7 @@ final class NaviBridge: NSObject, ObservableObject {
     }
 
     func start(emulate: Bool) {
-        guard routeReady, !editingVias, !navigating, !cruising, !WebMotorSession.shared.running else {
+        guard routeReady, selectedRouteID >= 0, !editingVias, !navigating, !cruising, !WebMotorSession.shared.running else {
             if cruising { info = "巡航进行中，请先结束巡航，再开始导航" }
             return
         }
@@ -778,7 +782,11 @@ final class NaviBridge: NSObject, ObservableObject {
         // Stop a previous arrival hold before attaching a new trip's callbacks.
         arrival.cancel(arrival.generation)
         manager.stopNavi()
-        if plannedGroup == nil, selectedRouteID >= 0 { _ = manager.selectNaviRoute(withRouteID: selectedRouteID) }
+        if plannedGroup == nil,
+           (manager.naviRouteID != selectedRouteID || manager.naviRoute == nil),
+           !manager.selectNaviRoute(withRouteID: selectedRouteID) {
+            info = "高德未能恢复所选路线，请重新规划"; return
+        }
         resetState()
         invalidateArrival()
         let token = arrival.begin(simulation: emulate)
@@ -895,8 +903,10 @@ final class NaviBridge: NSObject, ObservableObject {
         lightBase = -1; lastLightMsg = ""; uiLightDist = -1
         lastCamMsg = ""; lastCamAt = .distantPast; camLimit = 0; camMinDist = Int.max; lastCamMapMsg = ""
         camPts = []; cruiseCamPts = []; facPts = [:]; navFacPts = []; routeFacKey = ""; uiRemainM = 0; uiRemainS = 0
-        lastLaneMsg = ""; lastLaneSource = nil; laneRaw = "等待高德车道信息"; lastTrafficMsg = ""; lastTrafficAt = .distantPast; gpsWeakSent = false
-        suggestRoute = nil; uiSuggestMin = 0; suggestTimer?.invalidate()
+        laneRow = LaneGuidance.ActiveRow(); lastLaneMsg = ""; lastLaneSentAt = 0
+        laneRaw = travelMode == .motorcycle ? "等待本次摩托车路线的高德车道信息" : "等待高德车道信息"
+        lastTrafficMsg = ""; lastTrafficAt = .distantPast; gpsWeakSent = false
+        uiSuggestMin = 0; suggestTimer?.invalidate(); suggestTimer = nil
         uiDir = ""; uiDist = -1; uiRoad = ""; extraInfo = ""
     }
 
@@ -943,11 +953,11 @@ final class NaviBridge: NSObject, ObservableObject {
         }
         if el >= NaviBridge.MAX_PREDICT { pushLight(-1) }
         trackCamera()
-        // The display expires lane advice independently of position updates.
-        // Repeat only while the SDK's current lane row is still visible.
-        if navigating, !rerouting, lastLaneSource != nil, lastLaneMsg != LaneGuidance.clear,
-           Date().timeIntervalSince(lastLaneSentAt) >= 2 {
-            lastLaneSentAt = Date()
+        let now = ProcessInfo.processInfo.systemUptime
+        expireLanes(now)
+        if laneSessionActive, laneRow.source != nil, lastLaneMsg.hasPrefix("#j,"), BleLink.shared.isReady,
+           now - lastLaneSentAt >= LaneGuidance.ActiveRow.repeatInterval {
+            lastLaneSentAt = now
             BleLink.shared.send(lastLaneMsg)
         }
         if Date().timeIntervalSince(lastTrafficAt) > 60 { pushTraffic(nil) }
@@ -1181,31 +1191,68 @@ final class NaviBridge: NSObject, ObservableObject {
 
     // MARK: - 车道
 
+    private var laneSessionActive: Bool {
+        navigating && !rerouting && arrival.acceptsGuidance(arrival.generation)
+    }
+
+    private func sdkRouteKey(_ route: AMapNaviRoute, manager: AMapNaviDriveManager) -> String {
+        "\(manager.naviRouteID):\(route.routeUID):\(route.routeLength)"
+    }
+
+    private func updateLaneRoute(_ key: String?) {
+        let prior = laneRow.route
+        guard laneRow.changeRoute(to: key), prior != nil else { return }
+        clearLanes(key == nil ? "当前路线没有可用的车道信息" : "路线已变化，等待高德车道信息")
+        clearSuggest()
+    }
+
     /// 高德的车道字符串（"1|0|0|4" 背景、"255|0|0|0" 推荐）→ "#j,1f00004…"（每条车道两个十六进制数）
-    private func onLanes(back: String, select: String) {
-        guard navigating, !rerouting, arrival.acceptsGuidance(arrival.generation) else { return }
-        lastLaneSource = (back, select)
-        let row = LaneGuidance.encode(background: back, selected: select, blankUnsupported: BleLink.shared.laneBlankSupported)
-        laneRaw = row.diagnostic
-        if row.packet != lastLaneMsg {
+    private func onLanes(back: String, select: String, route key: String) {
+        updateLaneRoute(key)
+        let now = ProcessInfo.processInfo.systemUptime
+        // Retain real lane slots so a later capability reply can use the same row.
+        let supportBlanks = BleLink.shared.laneBlankSupported
+        let validated = LaneGuidance.encode(background: back, selected: select, blankUnsupported: true)
+        guard validated.count > 0 else { clearLanes(validated.diagnostic); return }
+        laneRow.receive(background: back, selected: select, route: key, now: now)
+        let row = supportBlanks || validated.packet == LaneGuidance.clear
+            ? validated : LaneGuidance.encode(background: back, selected: select)
+        sendLaneRow(row, now: now)
+    }
+
+    private func sendLaneRow(_ row: LaneGuidance.Encoded, now: TimeInterval, force: Bool = false) {
+        if laneRaw != row.diagnostic { laneRaw = row.diagnostic }
+        if force || row.packet != lastLaneMsg {
             lastLaneMsg = row.packet
-            lastLaneSentAt = Date()
+            lastLaneSentAt = now
             BleLink.shared.send(row.packet)
         }
     }
 
     private func clearLanes(_ reason: String) {
-        lastLaneSource = nil
-        lastLaneSentAt = .distantPast
-        laneRaw = reason
+        laneRow.clear()
+        lastLaneSentAt = 0
+        if laneRaw != reason { laneRaw = reason }
         if lastLaneMsg != LaneGuidance.clear { lastLaneMsg = LaneGuidance.clear; BleLink.shared.send(LaneGuidance.clear) }
     }
 
-    func refreshLanesForCapability() {
-        guard let source = lastLaneSource else { return }
-        // Reconnect may have safely replayed only #j before LN0 was confirmed.
-        lastLaneMsg = ""
-        onLanes(back: source.back, select: source.select)
+    private func expireLanes(_ now: TimeInterval) {
+        if laneRow.expire(now: now) { clearLanes("导航数据暂未更新，已收起车道推荐") }
+    }
+
+    func resendActiveLanes() {
+        guard BleLink.shared.isReady else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        expireLanes(now)
+        if laneSessionActive, laneRow.source != nil {
+            updateLaneRoute(manager.naviRoute.map { sdkRouteKey($0, manager: manager) })
+            if let source = laneRow.source {
+                sendLaneRow(LaneGuidance.encode(background: source.background, selected: source.selected,
+                    blankUnsupported: BleLink.shared.laneBlankSupported), now: now, force: true)
+                return
+            }
+        }
+        BleLink.shared.send(LaneGuidance.clear)
     }
 
     /// Static camera/light matching does not establish lane recommendations for
@@ -1244,7 +1291,11 @@ final class NaviBridge: NSObject, ObservableObject {
         if on && !navigating { return }
         if on == rerouting { return }
         rerouting = on
-        if on { clearLanes("路线重新规划中，车道推荐已收起") }
+        if on {
+            laneRow = LaneGuidance.ActiveRow()
+            clearLanes("路线重新规划中，车道推荐已收起")
+            clearSuggest()
+        }
         BleLink.shared.send(on ? "#y,1" : "#y,0")
     }
 
@@ -1255,23 +1306,8 @@ final class NaviBridge: NSObject, ObservableObject {
         extraInfo = w ? "GPS 信号弱" : "GPS 信号恢复"
     }
 
-    /// 导航画面上点了“换这条”：切到高德建议的更快路线
-    @discardableResult
-    func acceptSuggest() -> Bool {
-        defer { clearSuggest() }
-        guard let r = suggestRoute else { extraInfo = "更快路线已经失效"; return false }
-        let id = (manager.naviRoutes ?? [:]).first { $0.value === r || $0.value.routeUID == r.routeUID }?.key
-        guard let rid = id, manager.selectNaviRoute(withRouteID: rid.intValue) else {
-            extraInfo = "没能切换路线"
-            return false
-        }
-        extraInfo = "已换到更快的路线"
-        return true
-    }
-
     func clearSuggest() {
         suggestTimer?.invalidate(); suggestTimer = nil
-        suggestRoute = nil
         if uiSuggestMin == 0 { return }
         uiSuggestMin = 0
         BleLink.shared.send("#h")
@@ -1536,9 +1572,10 @@ extension NaviBridge {
     // 高德发现更快的路线
     @objc(driveManager:onSuggestChangeMainNaviRoute:)
     func mnSuggest(_ m: AMapNaviDriveManager, info s: AMapNaviSuggestChangeMainNaviRouteInfo?) {
-        guard let s = s, let r = s.backupRoute else { return }
+        guard m === manager, navigating, !rerouting, !emulating,
+              arrival.acceptsGuidance(arrival.generation) else { return }
+        guard let s = s, s.backupRoute != nil, s.savingTime > 0 else { clearSuggest(); return }
         let min = max(1, (s.savingTime + 30) / 60)
-        suggestRoute = r
         uiSuggestMin = min
         BleLink.shared.send("#h,\(min)")
         extraInfo = "发现更快路线，能省约 \(min) 分钟"
@@ -1546,17 +1583,30 @@ extension NaviBridge {
         suggestTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: false) { [weak self] _ in self?.clearSuggest() }
     }
 
+    func mnNaviRoute(_ m: AMapNaviDriveManager, route: AMapNaviRoute?) {
+        guard m === manager, laneSessionActive else { return }
+        let current = m.naviRoute.map { sdkRouteKey($0, manager: m) }
+        guard route.map({ sdkRouteKey($0, manager: m) }) == current else { return }
+        updateLaneRoute(current)
+    }
+
     // 每秒一次的导航信息
     @objc(driveManager:updateNaviInfo:)
     func mnNaviInfo(_ m: AMapNaviDriveManager, info n: AMapNaviInfo?) {
-        guard arrival.acceptsGuidance(arrival.generation), let n = n else { return }
+        guard m === manager, arrival.acceptsGuidance(arrival.generation), let n = n else { return }
         let icon = n.iconType.rawValue
         let dir = NaviBridge.iconToDir(icon)
         let step = n.currentSegmentIndex
         curDir = dir
         // 路线变化（新规划、偏航重算）时把整条路线连同红绿灯发给小地图
-        if let r = manager.naviRoute {
-            let rk = "\(manager.naviRouteID):\(r.routeUID):\(r.routeLength)"
+        if let r = m.naviRoute {
+            let rk = sdkRouteKey(r, manager: m)
+            updateLaneRoute(rk)
+            let now = ProcessInfo.processInfo.systemUptime
+            expireLanes(now)
+            if laneRow.update(route: rk, segment: step, now: now) {
+                clearLanes("已进入下一路段，等待高德车道信息")
+            }
             if rk != lastRouteKey {
                 let coords = r.routeCoordinates.map { (lat: Double($0.latitude), lng: Double($0.longitude)) }
                 if MapFeeder.shared.onRoute(key: rk, coords: coords, lights: routeLights(r)) {
@@ -1567,6 +1617,8 @@ extension NaviBridge {
             let ak = "\(rk):\(step):\(icon)"
             if ak != angleKey { angleKey = ak; curAngle = turnAngle(step: step, icon: icon, dir: dir) }
             updateRouteFacilities(r, key: rk, remain: n.routeRemainDistance)
+        } else {
+            updateLaneRoute(nil)
         }
         uiRemainM = n.routeRemainDistance; uiRemainS = n.routeRemainTime
         baseDist = n.segmentRemainDistance
@@ -1649,12 +1701,14 @@ extension NaviBridge {
     // 车道
     @objc(driveManager:showLaneBackInfo:laneSelectInfo:)
     func mnLaneShow(_ m: AMapNaviDriveManager, back: String?, select: String?) {
-        onLanes(back: back ?? "", select: select ?? "")
+        guard m === manager, laneSessionActive else { return }
+        guard let route = m.naviRoute else { updateLaneRoute(nil); return }
+        onLanes(back: back ?? "", select: select ?? "", route: sdkRouteKey(route, manager: m))
     }
 
     @objc(driveManagerHideLaneInfo:)
     func mnLaneHide(_ m: AMapNaviDriveManager) {
-        guard navigating, arrival.acceptsGuidance(arrival.generation) else { return }
+        guard m === manager, laneSessionActive else { return }
         clearLanes("高德已收起当前车道推荐")
     }
 
