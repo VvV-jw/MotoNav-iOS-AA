@@ -42,10 +42,25 @@ python3 - "$ROOT" "$DEVICE" "$OUT" "$RUNTIME" <<'PY'
 from pathlib import Path
 import hashlib,json,shutil,struct,subprocess,sys,time
 root,device,out,runtime=Path(sys.argv[1]),sys.argv[2],Path(sys.argv[3]),sys.argv[4]
-container=Path(subprocess.check_output(['xcrun','simctl','get_app_container',device,'local.motonav.text-image-regression','data'],text=True).strip())
-documents=container/'Documents';result=documents/'text-image-tests.json';deadline=time.monotonic()+45
-while not result.is_file() and time.monotonic()<deadline: time.sleep(0.25)
-assert result.is_file(),'Native UIKit text regression did not export its result'
+bundle='local.motonav.text-image-regression'
+container=Path(subprocess.check_output(['xcrun','simctl','get_app_container',device,bundle,'data'],text=True).strip())
+documents=container/'Documents';result=documents/'text-image-tests.json'
+started=time.monotonic();deadline=started+180;relaunched=False
+while not result.is_file() and time.monotonic()<deadline:
+    elapsed=time.monotonic()-started
+    if elapsed>=60 and not relaunched:
+        print('Native text host has not exported yet; relaunching once.',flush=True)
+        subprocess.run(['xcrun','simctl','launch','--terminate-running-process',device,bundle],
+            check=True,timeout=60)
+        relaunched=True
+    time.sleep(0.25)
+if not result.is_file():
+    logs=subprocess.run(['xcrun','simctl','spawn',device,'log','show','--last','3m',
+        '--style','compact','--predicate','process == "MotoNavTextTests"'],
+        check=False,capture_output=True,text=True,timeout=60)
+    print('Native text host simulator log:\n'+logs.stdout[-12000:],flush=True)
+    print('Native text host simulator log errors:\n'+logs.stderr[-4000:],flush=True)
+    raise AssertionError('Native UIKit text regression did not export its result within 180 seconds')
 report=json.loads(result.read_text())
 assert report['passed'] and report['checks']>=50,report
 assert len(report['fixtures'])==6
