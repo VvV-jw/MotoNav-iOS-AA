@@ -193,7 +193,7 @@ final class WebMotorSession: ObservableObject {
     private var metadataSuspended=false
     private var simulationTick: TimeInterval?
     private var realHeading: Double?
-    private var lastGPXRejoin = Date.distantPast
+    private var gpxRejoin = GPXFollowPolicy()
     private var importedSource: AmapShare.Route?
     private let skipTransaction = JourneyTransaction()
     @Published private(set) var skipBusy = false
@@ -301,14 +301,14 @@ final class WebMotorSession: ObservableObject {
         self.route = route; cum = route.cum; progress = 0; stepIndex = 0; simulation = simulate; paused = false; arrived = false; running = true
         importedSource = source
         if !route.isGPX { NaviBridge.shared.rememberIndependentPlan(route.request, source: source) }
-        gpxTrack = gpx; gpxPosition = nil; gpxOffRoute = false; lastGPXRejoin = .distantPast
+        gpxTrack = gpx; gpxPosition = nil; gpxOffRoute = false; gpxRejoin = GPXFollowPolicy()
         tracker=MotorRouteTracker(route.points);confirmedArrival=false;metadataSuspended=false;simulationTick=nil;realHeading=nil
         speed = route.isGPX ? 0 : 60
         offCount = 0; nextVia = 0; lastFix = nil; viaProgress = route.request.vias.map { v in nearestAlong(v) }
         roadSent = ""; footerSent = ""; startedAt = Date(); tripMeters = 0; tripMax = 0; previousFix = nil
         announced = ""; status = route.isGPX ? "正在获取手机定位" : (simulate ? "模拟导航" : "定位导航"); token = UUID()
         UIApplication.shared.isIdleTimerDisabled = true
-        BleLink.shared.send("C"); MapFeeder.shared.onNaviStart()
+        BleLink.shared.send("C"); MapFeeder.shared.onNaviStart(trackOnly: route.isGPX)
         MapFeeder.shared.prepareRoute(key: route.id.uuidString, coords: route.coords)
         if !route.isGPX { WebRouteMetadata.shared.load(route) }
         let sessionToken=token
@@ -320,7 +320,13 @@ final class WebMotorSession: ObservableObject {
                 }
                 if Date().timeIntervalSince(self.lastFix ?? self.startedAt)>10 {
                     if self.gpxPosition != nil { self.gpxPosition = nil; self.position = nil; self.speed = 0 }
-                    self.status="GPS 信号弱，等待新定位";BleLink.shared.send("#x,1")
+                    self.status="GPS 信号弱，等待新定位"
+                    if self.route?.isGPX == true {
+                        let ble = BleLink.shared
+                        if ble.isReady && ble.gpxDisplaySupported { ble.sendOnce("#x,1") }
+                    } else {
+                        BleLink.shared.send("#x,1")
+                    }
                 }
             }
         }
@@ -371,44 +377,50 @@ final class WebMotorSession: ObservableObject {
               lastFix == nil || l.timestamp > lastFix! else { return }
         let g = MapGeo.wgsToGcj(l.coordinate.latitude,l.coordinate.longitude),point=MotorPoint(lat:g.lat,lng:g.lng)
         let uptime = ProcessInfo.processInfo.systemUptime
-        var candidate = tracker?.update(point,accuracy:l.horizontalAccuracy,now:uptime)
-        let fixGap = previousFix.map { l.timestamp.timeIntervalSince($0.timestamp) } ?? 0
-        if route.isGPX, ((candidate?.offset ?? .infinity) > 60 && offCount >= 2 || candidate == nil && fixGap >= 8),
-           l.horizontalAccuracy <= 25, let previous = previousFix,
-           Date().timeIntervalSince(lastGPXRejoin) >= 5 {
-            // The rider can return to the original line farther ahead without querying a new route.
-            lastGPXRejoin = Date()
-            var resumedTracker = MotorRouteTracker(route.points)
-            if let resumed = resumedTracker.update(point, accuracy: l.horizontalAccuracy, now: uptime),
-               GPXFollowPolicy.canRejoin(
-                from: .init(latitude: previous.coordinate.latitude, longitude: previous.coordinate.longitude),
-                to: .init(latitude: l.coordinate.latitude, longitude: l.coordinate.longitude),
-                elapsed: fixGap, accuracy: l.horizontalAccuracy, offset: resumed.offset,
-                oldProgress: progress, newProgress: resumed.progress) {
-                tracker = resumedTracker; candidate = resumed
+        let candidate: MotorRouteTracker.Match?
+        if route.isGPX {
+            guard l.horizontalAccuracy <= 50, gpxRejoin.acceptsFix(at: uptime) else { return }
+            let fix = GPXFollowPolicy.Fix(point: .init(latitude: point.lat, longitude: point.lng),
+                                         accuracy: l.horizontalAccuracy, uptime: uptime)
+            if !gpxRejoin.needsRejoin(at: uptime), !gpxOffRoute {
+                guard let local = tracker?.update(point, accuracy: l.horizontalAccuracy, now: uptime) else { return }
+                if local.offset <= 60 {
+                    candidate = local
+                    if l.horizontalAccuracy <= 25, local.offset <= 30 {
+                        gpxRejoin.follow(fix, progress: max(progress, local.progress))
+                    }
+                } else {
+                    candidate = matchGPXProbe(fix, point: point, route: route)
+                }
+            } else {
+                candidate = matchGPXProbe(fix, point: point, route: route)
             }
+        } else {
+            candidate = tracker?.update(point, accuracy: l.horizontalAccuracy, now: uptime)
         }
-        guard let match = candidate else { return }
-        lastFix = l.timestamp;confirmedArrival=match.arrived
+        guard route.isGPX || candidate != nil else { return }
+        lastFix = l.timestamp
         if let previous = previousFix { let d = l.distance(from: previous); if d < 300 { tripMeters += d } }
         let measuredSpeed=l.speed.isFinite ? min(250,max(0,l.speed*3.6)) : 0
         previousFix = l; tripMax = max(tripMax,Int(measuredSpeed))
         speed = Int(measuredSpeed)
         if l.course.isFinite,l.course>=0,l.speed>0.3 {realHeading=l.course}
-        if match.offset <= 60 {
-            progress = max(progress,match.progress); offCount = 0
+        let offset = candidate?.offset ?? 61
+        confirmedArrival = candidate?.arrived == true
+        if let candidate, offset <= 60 {
+            progress = max(progress,candidate.progress); offCount = 0
             recalculationNotice.returnedToEffectiveRoute()
         }
         else { offCount += 1 }
         if route.isGPX {
             gpxPosition = .init(latitude: l.coordinate.latitude, longitude: l.coordinate.longitude)
-            let offRoute = match.offset > 60
-            if offRoute != gpxOffRoute { Speech.shared.speak(offRoute ? "已偏离轨迹" : "已回到轨迹") }
+            let offRoute = offset > 60
+            if gpxRejoin.hasAnchor, offRoute != gpxOffRoute { Speech.shared.speak(offRoute ? "未匹配到原轨迹" : "已匹配轨迹") }
             gpxOffRoute = offRoute
-            status = offRoute ? "已偏离轨迹" : "跟随 GPX 轨迹"
+            status = offRoute ? (gpxRejoin.hasAnchor ? "未匹配到原轨迹" : "正在匹配 GPX 轨迹") : "跟随 GPX 轨迹"
         } else if !rerouting {
-            status=match.offset>60 ? "已偏离路线 · 距路线 \(Int(match.offset)) 米" : "\(route.request.bicycle ? "自行车" : "摩托车")导航 · 定位精度 \(Int(l.horizontalAccuracy)) 米"
-            if match.offset<=60,metadataSuspended {metadataSuspended=false;WebRouteMetadata.shared.load(route)}
+            status=offset>60 ? "已偏离路线 · 距路线 \(Int(offset)) 米" : "\(route.request.bicycle ? "自行车" : "摩托车")导航 · 定位精度 \(Int(l.horizontalAccuracy)) 米"
+            if offset<=60,metadataSuspended {metadataSuspended=false;WebRouteMetadata.shared.load(route)}
         }
         let previousVia = nextVia
         while nextVia < viaProgress.count && progress > viaProgress[nextVia]+40 { nextVia += 1 }
@@ -416,8 +428,25 @@ final class WebMotorSession: ObservableObject {
             var future = route.request; future.vias = Array(route.request.vias.dropFirst(nextVia))
             NaviBridge.shared.rememberIndependentPlan(future, source: importedSource)
         }
-        render(point,off: match.offset)
+        render(point,off: offset)
         if !route.isGPX, offCount >= 3, !rerouting, !skipBusy, Date().timeIntervalSince(lastReplan) > 20 { replan(point) }
+    }
+
+    private func matchGPXProbe(_ fix: GPXFollowPolicy.Fix, point: MotorPoint,
+                               route: MotorRoute) -> MotorRouteTracker.Match? {
+        guard gpxRejoin.beginProbe(fix) else { return nil }
+        var freshTracker = MotorRouteTracker(route.points)
+        guard let match = freshTracker.update(point, accuracy: fix.accuracy, now: fix.uptime) else {
+            gpxRejoin.rejectProbe()
+            return nil
+        }
+        guard gpxRejoin.confirmProbe(fix, progress: match.progress, offset: match.offset, cumulative: cum,
+            pointAt: { index in
+                let coordinate = route.points[index]
+                return .init(latitude: coordinate.lat, longitude: coordinate.lng)
+            }) else { return nil }
+        tracker = freshTracker
+        return match
     }
     /// Query first while the old guidance and recording continue. Only a result
     /// still owned by the same trip, next real stop and fresh position can commit.
@@ -528,19 +557,22 @@ final class WebMotorSession: ObservableObject {
         let initialHeading = route.isGPX && off > 60 ? bearing : geometryHeading
         let rawHeading = simulation ? geometryHeading : (realHeading ?? initialHeading)
         let heading = (rawHeading.truncatingRemainder(dividingBy: 360) + 360).truncatingRemainder(dividingBy: 360)
-        MapFeeder.shared.onLocation(lat: p.lat,lng: p.lng,bearing: heading,kmh: speed)
         bearing = heading
         if route.isGPX {
-            // Use the existing BLE straight/remaining-distance display, with no fabricated ETA or maneuver.
-            _ = MapFeeder.shared.onRoute(key: route.id.uuidString, coords: route.coords, lights: [])
-            BleLink.shared.send("#v,\(speed)")
-            BleLink.shared.send("#x,0")
-            BleLink.shared.send("S,\(remaining)")
-            let text = off > 60 ? "已偏离轨迹" : "沿轨迹行驶"
-            if roadSent != text { roadSent = text; BleLink.shared.sendNavigationRoad(text) }
+            let ble = BleLink.shared
+            if ble.isReady && ble.gpxDisplaySupported {
+                // Enter the track state before sending geometry. These updates depend on a fresh fix.
+                ble.sendOnce(off > 60 ? "#GPX,1" : "#GPX,0")
+                MapFeeder.shared.onLocation(lat: p.lat,lng: p.lng,bearing: heading,kmh: speed)
+                _ = MapFeeder.shared.onRoute(key: route.id.uuidString, coords: route.coords, lights: [])
+                ble.sendOnce("#v,\(speed)")
+                ble.sendOnce("#x,0")
+                ble.sendOnce(off > 60 ? "#e" : "#e,\(remaining),-1,0")
+            }
             finishIfArrived(route, at: p, offset: off)
             return
         }
+        MapFeeder.shared.onLocation(lat: p.lat,lng: p.lng,bearing: heading,kmh: speed)
         let metadata = WebRouteMetadata.shared
         _ = MapFeeder.shared.onRoute(key: route.id.uuidString, coords: route.coords,
             lights: metadata.routeLights(for: route), revision: metadata.lightRevision)
@@ -575,8 +607,12 @@ final class WebMotorSession: ObservableObject {
         // Destination-ahead text never completes a trip. Require final progress AND physical proximity.
         if confirmedArrival && MotorArrival.confirmed(remaining: remaining, offset: offset, endpointDistance: NaviBridge.distM(p.lat,p.lng,end.lat,end.lng)) {
             let meters = Int(tripMeters), minutes = max(1,Int(Date().timeIntervalSince(startedAt)/60)), maximum = tripMax
+            let ble = BleLink.shared
+            let showOnDevice = !route.isGPX || (ble.isReady && ble.gpxDisplaySupported)
             stop(sendCancel:false); arrived = true; status = "已到达"
-            BleLink.shared.send("#O\(meters)/\(minutes)/\(maximum)"); BleLink.shared.send("A,0")
+            if showOnDevice {
+                ble.send("#O\(meters)/\(minutes)/\(maximum)"); ble.send("A,0")
+            }
             Speech.shared.speak("已到达目的地")
             let generation = token
             DispatchQueue.main.asyncAfter(deadline: .now()+4) { [weak self] in guard let self = self, self.token == generation, !self.running, !NaviBridge.shared.navigating, !NaviBridge.shared.cruising else { return }; BleLink.shared.send("C") }

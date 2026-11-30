@@ -207,14 +207,115 @@ enum GPXRouteImport {
     }
 }
 
-enum GPXFollowPolicy {
-    /// Reacquiring the same file never draws a new road between the two fixes.
-    static func canRejoin(from previous: GPXRouteImport.Point, to next: GPXRouteImport.Point,
-                          elapsed: Double, accuracy: Double, offset: Double,
-                          oldProgress: Double, newProgress: Double) -> Bool {
-        guard elapsed.isFinite, elapsed > 0, accuracy.isFinite, (0...25).contains(accuracy),
-              offset.isFinite, (0...30).contains(offset), oldProgress.isFinite, newProgress.isFinite,
-              newProgress + 20 >= oldProgress else { return false }
-        return previous.distance(to: next) <= elapsed * 75 + 100 + accuracy * 2
+struct GPXFollowPolicy {
+    struct Fix {
+        let point: GPXRouteImport.Point
+        let accuracy: Double
+        let uptime: TimeInterval
+    }
+
+    private struct Observation {
+        let fix: Fix
+        let progress: Double
+    }
+
+    private static let maxSpeed = 60.0
+    private static let backtrack = 20.0
+    private var anchor: Observation?
+    private var pending: Observation?
+    private var lastFix = -Double.infinity
+    private var lastProbe = -Double.infinity
+
+    var hasAnchor: Bool { anchor != nil }
+
+    mutating func acceptsFix(at uptime: TimeInterval) -> Bool {
+        guard uptime.isFinite, uptime - lastFix >= 0.4 else { return false }
+        lastFix = uptime
+        return true
+    }
+
+    func needsRejoin(at uptime: TimeInterval) -> Bool {
+        guard let anchor else { return true }
+        return !(0...8).contains(uptime - anchor.fix.uptime)
+    }
+
+    mutating func follow(_ fix: Fix, progress: Double) {
+        anchor = Observation(fix: fix, progress: max(anchor?.progress ?? 0, progress))
+        pending = nil
+    }
+
+    mutating func beginProbe(_ fix: Fix) -> Bool {
+        guard (0...25).contains(fix.accuracy), fix.uptime.isFinite else {
+            pending = nil
+            return false
+        }
+        guard fix.uptime - lastProbe >= 0.8 else { return false }
+        lastProbe = fix.uptime
+        return true
+    }
+
+    mutating func rejectProbe() { pending = nil }
+
+    mutating func confirmProbe(_ fix: Fix, progress: Double, offset: Double, cumulative: [Double],
+                               pointAt: (Int) -> GPXRouteImport.Point) -> Bool {
+        guard cumulative.count >= 2, let total = cumulative.last, total.isFinite, total >= 0,
+              let corridor = corridor(for: fix, total: total, origin: pointAt(0)),
+              corridor.contains(progress), (0...30).contains(offset),
+              !Self.hasCompetingProjection(fix, at: progress, offset: offset, corridor: corridor,
+                                           cumulative: cumulative, pointAt: pointAt) else {
+            pending = nil
+            return false
+        }
+        let previous = pending
+        pending = Observation(fix: fix, progress: progress)
+        guard let previous else { return false }
+        let elapsed = fix.uptime - previous.fix.uptime
+        let delta = progress - previous.progress
+        let travel = previous.fix.point.distance(to: fix.point)
+        let noise = max(10, fix.accuracy + previous.fix.accuracy)
+        let reach = Self.maxSpeed * elapsed + noise
+        guard (0.4...4).contains(elapsed), travel <= reach, delta >= -Self.backtrack,
+              delta <= min(reach, max(35, travel * 2 + noise)) else { return false }
+        follow(fix, progress: progress)
+        return true
+    }
+
+    private func corridor(for fix: Fix, total: Double, origin: GPXRouteImport.Point) -> ClosedRange<Double>? {
+        guard (0...25).contains(fix.accuracy), fix.uptime.isFinite else { return nil }
+        // A rider close to the file's start can depart on a loop that ends there.
+        guard let anchor else { return 0...(fix.point.distance(to: origin) <= 25 ? min(300, total) : total) }
+        let elapsed = fix.uptime - anchor.fix.uptime
+        let allowance = anchor.fix.accuracy + fix.accuracy + 30
+        let reach = Self.maxSpeed * elapsed + allowance
+        guard elapsed > 0, anchor.fix.point.distance(to: fix.point) <= reach else { return nil }
+        let lower = max(0, anchor.progress - Self.backtrack)
+        let upper = min(total, anchor.progress + min(1_000, reach))
+        return lower <= upper ? lower...upper : nil
+    }
+
+    private static func hasCompetingProjection(_ fix: Fix, at progress: Double, offset: Double,
+                                               corridor: ClosedRange<Double>, cumulative: [Double],
+                                               pointAt: (Int) -> GPXRouteImport.Point) -> Bool {
+        guard cumulative.count >= 2 else { return true }
+        let latScale = 111_320.0
+        let lngScale = latScale * cos(fix.point.latitude * .pi / 180)
+        let tolerance = min(40, max(12, offset + min(15, fix.accuracy)))
+        // Check both sides of the matched portion for a distinct nearby branch of the same file.
+        for i in 1..<cumulative.count where cumulative[i] >= corridor.lowerBound && cumulative[i - 1] <= corridor.upperBound {
+            let length = cumulative[i] - cumulative[i - 1]
+            guard length >= 0.01 else { continue }
+            let a = pointAt(i - 1), b = pointAt(i)
+            let x = (a.longitude - fix.point.longitude) * lngScale, y = (a.latitude - fix.point.latitude) * latScale
+            let dx = (b.longitude - a.longitude) * lngScale, dy = (b.latitude - a.latitude) * latScale
+            let t = -(x * dx + y * dy) / max(0.001, dx * dx + dy * dy)
+            let lower = max(0, (corridor.lowerBound - cumulative[i - 1]) / length)
+            let upper = min(1, (corridor.upperBound - cumulative[i - 1]) / length)
+            let fraction = min(upper, max(lower, t))
+            let alternative = cumulative[i - 1] + fraction * length
+            if abs(alternative - progress) > 75, hypot(x + fraction * dx, y + fraction * dy) <= tolerance {
+                return true
+            }
+        }
+        return false
     }
 }

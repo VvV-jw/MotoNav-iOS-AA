@@ -46,7 +46,9 @@ final class BleLink: NSObject, ObservableObject {
     @Published private(set) var buildingsSupported = false
     @Published private(set) var rasterCompressionSupported = false
     @Published private(set) var laneBlankSupported = false
+    @Published private(set) var gpxDisplaySupported = false
     private var laneProbe = BleCapabilityProbe()
+    private var gpxProbe = BleCapabilityProbe()
     @Published var isReady = false
     @Published var sentCount = 0
     @Published var lastSent = ""
@@ -211,17 +213,19 @@ final class BleLink: NSObject, ObservableObject {
         let building = buildingProbe.next(ready: isReady && txNotifyReady, supported: buildingsSupported, now: now)
         let raster = rasterProbe.next(ready: isReady && txNotifyReady, supported: rasterCompressionSupported, now: now)
         let lanes = laneProbe.next(ready: isReady && txNotifyReady, supported: laneBlankSupported, now: now)
+        let gpx = gpxProbe.next(ready: isReady && txNotifyReady, supported: gpxDisplaySupported, now: now)
         let accessories = accessoryProbe.next(ready: isReady && txNotifyReady,
             supported: mediaButtonsSupported && callStateSupported, now: now)
         let notifications = notificationProbe.next(ready: isReady && txNotifyReady,
             supported: notificationLink.supported, now: now)
-        if building || raster || lanes || accessories || notifications { sendOnce("#GB?") }
+        if building || raster || lanes || gpx || accessories || notifications { sendOnce("#GB?") }
     }
 
     private func resetAccessoryState() {
         mediaButtonsSupported = false; mediaButtonsSwapped = nil; callStateSupported = false
         accessoryProbe.reset(); callDisplaySync.reset()
         notificationLink.reset(); notificationProbe.reset()
+        gpxDisplaySupported = false; gpxProbe.reset()
         // A reconnect must use the live call snapshot, never replay an old call.
         lastState.removeValue(forKey: "#CS")
         stateOrder.removeAll { $0 == "#CS" }
@@ -275,7 +279,7 @@ final class BleLink: NSObject, ObservableObject {
             lastState = lastState.filter { keep.contains($0.key) }
             stateOrder = stateOrder.filter { keep.contains($0) }
             lastImg.removeAll()
-            queue.removeAll { $0.key?.hasPrefix("B") == true || $0.key == LaneGuidance.clear }
+            queue.removeAll { $0.key?.hasPrefix("B") == true || [LaneGuidance.clear, "#GPX", "#MR"].contains($0.key ?? "") }
         }
         // Lane rows are session scoped: NaviBridge re-encodes its live row when
         // the link is ready instead of replaying it as an unbounded BLE state.
@@ -742,7 +746,7 @@ extension BleLink: CBCentralManagerDelegate, CBPeripheralDelegate {
         if device.receivePower(s) { return }
         if notificationLink.receive(s) { return }
         if s == "U,1", !verified {
-            verified = true; buildingProbe.reset(); rasterProbe.reset(); laneProbe.reset()
+            verified = true; buildingProbe.reset(); rasterProbe.reset(); laneProbe.reset(); gpxProbe.reset()
             requestBuildingCapability()
             Settings.shared.pushAll()
             NaviBridge.shared.resendActiveLanes()
@@ -766,6 +770,10 @@ extension BleLink: CBCentralManagerDelegate, CBPeripheralDelegate {
         }
         if s == "CAP,LN0,1" {
             if !laneBlankSupported { laneBlankSupported = true; NaviBridge.shared.resendActiveLanes() }
+            return
+        }
+        if s == "CAP,GPX,1", isReady {
+            gpxDisplaySupported = true
             return
         }
         if s == "CAP,LYR,1" {

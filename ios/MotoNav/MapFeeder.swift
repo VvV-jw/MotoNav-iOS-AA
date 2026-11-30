@@ -101,6 +101,8 @@ final class MapFeeder: ObservableObject {
     private var fetchFailures = 0
     private var lastFetchFailureCategory: MapFailurePolicy.Category?
     private var mapSessionActive = false
+    private var trackSession = false
+    private var trackDisplayStarted = false
     private var lastManualRefreshAt = Date.distantPast
     private var currentRefreshBoundary: Date?
     private var lastBuildingTry = Date.distantPast
@@ -287,8 +289,10 @@ final class MapFeeder: ObservableObject {
     }
 
     /// Preserve prepared offline packets when navigation starts.
-    func onNaviStart() {
+    func onNaviStart(trackOnly: Bool = false) {
         mapSessionActive = true
+        trackSession = trackOnly
+        trackDisplayStarted = false
         startAutomaticRecovery()
         currentMapMessage = ""
         nextFetchRetryAt = .distantPast; fetchFailures = 0; lastFetchFailureCategory = nil
@@ -298,6 +302,7 @@ final class MapFeeder: ObservableObject {
     }
     func onNaviEnd() {
         mapSessionActive = false
+        trackSession = false; trackDisplayStarted = false
         stopAutomaticRecovery()
         currentRefreshBoundary = nil
         currentMapMessage = ""
@@ -308,6 +313,7 @@ final class MapFeeder: ObservableObject {
         closeOfflinePreparation(); offlineMaps = nil; offlineKey = ""; pendingPreparedNode = nil
         preparedCoords = []; preparedKey = ""; offlineStatus = "沿线下载已暂停，重新选择路线后继续"
         workToken.cancel(); requestSerial += 1; routeBuildSerial += 1; fetching = false
+        routeBytes = nil; routeAcked = false
         wireSerial += 1; BleLink.shared.cancelMapBulk()
         readinessState.cancelPreparation(); readinessState.cancelTransfer()
         offlineProgress = .none; publishReadiness()
@@ -353,6 +359,7 @@ final class MapFeeder: ObservableObject {
     /// and invalidate asynchronous encoders before a replacement connection starts.
     func onConnectionLost() {
         wireSerial += 1; chunkAcked = false; confirmedCenter = nil; chunkDeliveryStartedAt = nil
+        trackDisplayStarted = false
         routeAcked = false; ghostAcked = false
         readinessState.disconnect(); publishReadiness()
         upgradeBase = nil; deliveryPolicySerial += 1; roofPolicyInFlight = false
@@ -672,7 +679,16 @@ final class MapFeeder: ObservableObject {
         }
         var hdg = bearing
         if kmh >= 4 || lastBearing == nil { if kmh >= 4 { lastBearing = bearing } } else { hdg = lastBearing! }
-        BleLink.shared.send("#p,\(f.id),\(Int((x * 10).rounded())),\(Int((y * 10).rounded())),\(Int(hdg.rounded())),\(kmh)")
+        let positionPacket = "#p,\(f.id),\(Int((x * 10).rounded())),\(Int((y * 10).rounded())),\(Int(hdg.rounded())),\(kmh)"
+        if trackSession {
+            BleLink.shared.sendOnce(positionPacket)
+            if !trackDisplayStarted {
+                trackDisplayStarted = true
+                sendRoute()
+            }
+        } else {
+            BleLink.shared.send(positionPacket)
+        }
         if ghostCoords != nil && ghostBytes == nil { encodeGhost() }
         updateCurrentMap()
     }
@@ -1171,7 +1187,8 @@ final class MapFeeder: ObservableObject {
     }
 
     private func sendRoute() {
-        guard let b = routeBytes, enabled else { return }
+        guard let b = routeBytes, enabled,
+              !trackSession || (trackDisplayStarted && BleLink.shared.gpxDisplaySupported) else { return }
         routeSentAt = now()
         BleLink.shared.sendBulk(type: MapFeeder.TYPE_ROUTE, id: routeId, data: b)
     }

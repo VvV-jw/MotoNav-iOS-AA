@@ -282,7 +282,7 @@ struct IndependentNavigationView: View {
                         Text("\(guide.speed)").font(.system(size:28,weight:.bold))+Text(" km/h").font(.caption)
                         Spacer()
                         VStack(alignment:.trailing,spacing:2){
-                            if !followingGPX || guide.position != nil {
+                            if hasRemainingDistance {
                                 Text("剩余 \(NaviBridge.distText(guide.remaining))").font(.subheadline.bold())
                             }
                             if !followingGPX {
@@ -349,6 +349,13 @@ struct IndependentNavigationView: View {
         false
         #else
         guide.route?.isGPX == true
+        #endif
+    }
+    private var hasRemainingDistance: Bool {
+        #if MOTONAV_SCREENSHOTS
+        true
+        #else
+        !followingGPX || (guide.gpxPosition != nil && !guide.gpxOffRoute)
         #endif
     }
     @ViewBuilder private var navigationMap: some View {
@@ -436,6 +443,12 @@ struct GPXRouteReview: View {
         location.authorization == .denied || location.authorization == .restricted
     }
 
+    private var roundScreenStatus: String {
+        if !ble.isReady { return "仅在手机显示" }
+        if !ble.gpxDisplaySupported { return "圆屏尚未就绪，手机可独立跟线" }
+        return settings.mapOn ? "圆屏可同步轨迹" : "圆屏地图已关闭"
+    }
+
     var body: some View {
         AppNavigationContainer {
             Form {
@@ -449,8 +462,8 @@ struct GPXRouteReview: View {
                     }
                 }
                 Section {
-                    Label(ble.isReady && settings.mapOn ? "圆屏可同步轨迹" : (ble.isReady ? "圆屏地图已关闭" : "仅在手机显示"),
-                          systemImage: ble.isReady && settings.mapOn ? "checkmark.circle" : "info.circle")
+                    Label(roundScreenStatus,
+                          systemImage: ble.isReady && ble.gpxDisplaySupported && settings.mapOn ? "checkmark.circle" : "info.circle")
                         .foregroundStyle(AppPalette.secondary)
                     if hasDeniedLocation {
                         Label("需要在系统设置中允许定位", systemImage: "location.slash")
