@@ -134,6 +134,10 @@ final class NaviBridge: ObservableObject {
     private let viaDraftLease = RouteDraftLease()
     private var owner: UInt64 = 1
     var shareRoute: AmapShare.Route?, shareMatch = ""
+    var motorcycleLaneNavigationStatus: String? {
+        guard travelMode == .motorcycle, calculating || routeReady || navigating else { return nil }
+        return "测试场景：圆屏车道提示由模拟数据提供"
+    }
     var journeyDestination: JourneyPoint? { .init(name: "测试目的地", lat: 30.01, lng: 120.02) }
     var canSkipVia: Bool { navigating && !vias.isEmpty && shareRoute == nil }
     var nextViaName: String { vias.first?.name ?? "" }

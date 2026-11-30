@@ -76,67 +76,107 @@ struct NaviScreen: View {
     @State private var menuOwner: UInt64?
     @State private var showSkipNotice = false
 
-    var body: some View {
+    var body: some View { navigationOptions }
+
+    private var navigationSurface: some View {
         ZStack(alignment: .bottom) {
             AMapDriveViewRep(controller: drive, night: settings.paletteNight).ignoresSafeArea()
-            VStack(alignment: .trailing, spacing: 8) {
-                if navi.uiSuggestMin > 0 {                  // iOS v0.2 高德发现更快的路线
-                    HStack {
-                        Text("发现更快路线，能省约 \(navi.uiSuggestMin) 分钟")
-                            .font(.subheadline).foregroundColor(NavigationPalette.text)
-                        Spacer()
-                        Button("查看备选路线") { drive.showOverview(); navi.clearSuggest() }
-                            .font(.headline).foregroundColor(NavigationPalette.driveAccent)
-                        Button("不用") { navi.clearSuggest() }
-                            .font(.subheadline).foregroundColor(NavigationPalette.secondary)
-                    }
-                    .padding(14)
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
-                }
-                if !navi.showArrived {
-                    if navi.travelMode == .motorcycle && !navi.emulating {
-                        MotorcycleRestrictionBanner()
-                    }
-                    if let laneStatus = navi.motorcycleLaneNavigationStatus {
-                        Text(laneStatus)
-                            .font(.caption.weight(.medium))
-                            .foregroundColor(NavigationPalette.text)
-                            .padding(.horizontal, 12).padding(.vertical, 8)
-                            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .accessibilityIdentifier("navigation.motorcycle.lane-status")
-                    }
-                    if navi.uiLightDist >= 0 && !settings.clean {
-                        Label("前方红绿灯 \(navi.uiLightDist) 米", systemImage: "trafficlight")
-                            .font(.caption.weight(.semibold)).foregroundColor(NavigationPalette.text)
-                            .padding(.horizontal, 12).padding(.vertical, 8)
-                            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
-                            .accessibilityIdentifier("navigation.trafficLightDistance")
-                    }
-                    controlRow
-                }
-            }
-            .padding(.horizontal, 16)
-            .padding(.bottom, 72)
+            bottomGuidance
             if navi.showArrived { arrivedCard }
         }
+    }
+
+    private var bottomGuidance: some View {
+        VStack(alignment: .trailing, spacing: 8) {
+            suggestionBanner
+            activeNavigationControls
+        }
+        .padding(.horizontal, 16)
+        .padding(.bottom, 72)
+    }
+
+    @ViewBuilder
+    private var suggestionBanner: some View {
+        if navi.uiSuggestMin > 0 {
+            HStack {
+                Text("发现更快路线，能省约 \(navi.uiSuggestMin) 分钟")
+                    .font(.subheadline).foregroundColor(NavigationPalette.text)
+                Spacer()
+                Button("查看备选路线") { drive.showOverview(); navi.clearSuggest() }
+                    .font(.headline).foregroundColor(NavigationPalette.driveAccent)
+                Button("不用") { navi.clearSuggest() }
+                    .font(.subheadline).foregroundColor(NavigationPalette.secondary)
+            }
+            .padding(14)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+        }
+    }
+
+    @ViewBuilder
+    private var activeNavigationControls: some View {
+        if !navi.showArrived {
+            if navi.travelMode == .motorcycle && !navi.emulating {
+                MotorcycleRestrictionBanner()
+            }
+            laneStatusBanner
+            trafficLightBanner
+            controlRow
+        }
+    }
+
+    @ViewBuilder
+    private var laneStatusBanner: some View {
+        if let laneStatus = navi.motorcycleLaneNavigationStatus {
+            Text(laneStatus)
+                .font(.caption.weight(.medium))
+                .foregroundColor(NavigationPalette.text)
+                .padding(.horizontal, 12).padding(.vertical, 8)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityIdentifier("navigation.motorcycle.lane-status")
+        }
+    }
+
+    @ViewBuilder
+    private var trafficLightBanner: some View {
+        if navi.uiLightDist >= 0 && !settings.clean {
+            Label("前方红绿灯 \(navi.uiLightDist) 米", systemImage: "trafficlight")
+                .font(.caption.weight(.semibold)).foregroundColor(NavigationPalette.text)
+                .padding(.horizontal, 12).padding(.vertical, 8)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+                .accessibilityIdentifier("navigation.trafficLightDistance")
+        }
+    }
+
+    private var lifecycleScreen: some View {
+        navigationSurface
         .navigationScreen()
         .onAppear { drive.onClose = { requestExit(for: navi.navigationOwner) } }
         .onDisappear { drive.onClose = nil }
         .onChange(of: drive.showMore) { if $0 { menuOwner = navi.navigationOwner } }
-        .confirmationDialog("驾车途中调整途经点", isPresented: $showSkipNotice) { Button("继续原导航", role: .cancel) {} } message: {
-            Text("当前驾车引擎无法保证途中换站失败时继续原路线。请停车后结束导航，再编辑途经点并重新规划。")
-        }
-        .alert("退出导航？", isPresented: $confirmClose) {
-            Button("退出导航", role: .destructive) { exitNavi(expectedOwner: closeOwner) }
-            Button("继续导航", role: .cancel) {}
-        }
         .onChange(of: navi.navigating) { now in
             if !now && !navi.showArrived { dismiss() }          // 退出导航：马上关；到达：等“已到达”显示完
         }
         .onChange(of: navi.showArrived) { now in
             if !now && !navi.navigating { dismiss() }           // “已到达”显示完了
         }
+    }
+
+    private var exitConfirmation: some View {
+        lifecycleScreen
+        .confirmationDialog("驾车途中调整途经点", isPresented: $showSkipNotice) {
+            Button("继续原导航", role: .cancel) {}
+        } message: {
+            Text("当前驾车引擎无法保证途中换站失败时继续原路线。请停车后结束导航，再编辑途经点并重新规划。")
+        }
+        .alert("退出导航？", isPresented: $confirmClose) {
+            Button("退出导航", role: .destructive) { exitNavi(expectedOwner: closeOwner) }
+            Button("继续导航", role: .cancel) {}
+        }
+    }
+
+    private var navigationOptions: some View {
+        exitConfirmation
         .confirmationDialog("导航选项", isPresented: $drive.showMore, titleVisibility: .hidden) {
             Button(drive.isOverview ? "回到车头跟随" : "看全程") { drive.toggleOverview() }
             Button(drive.trafficOn ? "关掉路况颜色" : "显示路况颜色") { drive.toggleTraffic() }
