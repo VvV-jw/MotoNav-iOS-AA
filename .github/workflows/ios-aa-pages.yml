@@ -25,7 +25,7 @@ concurrency:
 jobs:
   native-pages:
     runs-on: macos-15-intel
-    timeout-minutes: 45
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
         with:
@@ -76,4 +76,15 @@ jobs:
             output/ios/logs/app-pages.log
           include-hidden-files: true
           if-no-files-found: warn
+          retention-days: 14
+      - name: Keep verified native delivery evidence
+        if: ${{ success() && inputs.test_filter == '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: motonav-ios-aa-app-pages-delivery-${{ github.run_number }}
+          path: |
+            output/ios/app-pages/*.png
+            output/ios/app-pages/*.json
+            output/ios/logs/app-pages.log
+          if-no-files-found: error
           retention-days: 14

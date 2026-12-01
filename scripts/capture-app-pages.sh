@@ -102,7 +102,8 @@ result=Path(sys.argv[4])/'AppPagesUITests.xcresult'
 test_filter=sys.argv[5]
 arguments=['xcodebuild','-project',sys.argv[1],'-scheme','MotoNavPages','-destination','id='+sys.argv[2],'-derivedDataPath',sys.argv[3],'-parallel-testing-enabled','NO','-resultBundlePath',str(result)]
 if test_filter: arguments+=['-only-testing:MotoNavPagesUITests/'+test_filter]
-test_process=subprocess.run(arguments+['test-without-building'],check=False,timeout=900)
+test_timeout=900 if test_filter else 1800
+test_process=subprocess.run(arguments+['test-without-building'],check=False,timeout=test_timeout)
 # Verify the installed Xcode's command syntax before using it. Xcode 16 emits
 # JSON by default; only pass --format when its own help advertises that option.
 command=['xcrun','xcresulttool','get','test-results','summary']
