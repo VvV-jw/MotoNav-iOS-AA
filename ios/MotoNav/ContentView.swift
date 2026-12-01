@@ -327,6 +327,7 @@ struct ContentView: View {
                 Spacer()
                 Image(systemName: "arrow.up.right").font(.system(size: 15, weight: .semibold))
             }.foregroundStyle(AppPalette.secondary).padding(.horizontal, 16).frame(minHeight: 54)
+                .contentShape(Rectangle())
         }.buttonStyle(.plain)
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
             .shadow(color: .black.opacity(0.06), radius: 6, y: 2)
@@ -349,7 +350,7 @@ struct ContentView: View {
                             Circle().fill(AppPalette.error).frame(width: 7, height: 7)
                             Text(dest?.name ?? "选择目的地").font(.subheadline.weight(.semibold)).lineLimit(2)
                             Spacer(minLength: 0)
-                        }.frame(minHeight: 24)
+                        }.frame(minHeight: 24).contentShape(Rectangle())
                     }.buttonStyle(.plain).accessibilityIdentifier("home.route.destination")
                 }.frame(maxWidth: .infinity, alignment: .leading)
                 Button {
