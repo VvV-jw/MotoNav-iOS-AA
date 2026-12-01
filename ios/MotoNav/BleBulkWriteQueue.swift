@@ -1,5 +1,13 @@
 import Foundation
 
+/// A position is an observation, never persistent configuration. Replaying it
+/// would restart the receiver's watchdog without a new location callback.
+enum BleStateReplayPolicy {
+    static func mayReplay(_ key: String) -> Bool {
+        key != "P" && key != "#p" && key != "#j"
+    }
+}
+
 /// Keep one ATT write in flight; replacing a map must not resurrect its obsolete fragments.
 struct BleBulkWriteQueue {
     struct Part { let type: Int, id: Int, data: Data; var attempts = 0 }

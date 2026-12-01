@@ -2,6 +2,23 @@ import Foundation
 
 var checks = 0
 func check(_ value: @autoclosure () -> Bool, _ label: String) { precondition(value(), label); checks += 1 }
+let oldState = ["#b": "#b,200", "#t": "#t,14,1", "#p": "#p,7,1234,5678,90,120",
+                "#j": "#j,000033", "NAV": "R,100", "P": "P"]
+let oldOrder = ["#b", "#t", "#p", "#j", "NAV", "P"]
+let legacyReplay = oldOrder.filter { oldState[$0] != nil }
+check(legacyReplay.contains("#p"), "Baseline reconnect replay includes an old coordinate without a new fix")
+let retainedState = oldState.filter { BleStateReplayPolicy.mayReplay($0.key) }
+let replay = oldOrder.filter { BleStateReplayPolicy.mayReplay($0) && retainedState[$0] != nil }
+check(!retainedState.keys.contains("#p") && !replay.contains("#p"),
+      "A new position remains transient and cannot refresh the receiver after reconnect")
+check(oldOrder.filter { BleStateReplayPolicy.mayReplay($0) && oldState[$0] != nil } == replay,
+      "Defensive reconnect filtering also removes an already populated stale position cache")
+check(replay == ["#b", "#t", "NAV"], "Persistent settings and navigation-state ordering survive the reconnect filter")
+check(!replay.contains("#j") && !replay.contains("P"), "Session lane rows and heartbeat packets remain nonpersistent")
+let bleSource = try String(contentsOfFile: "ios/MotoNav/BleLink.swift", encoding: .utf8)
+check(bleSource.contains("if BleStateReplayPolicy.mayReplay(k) {") &&
+      bleSource.contains("for k in stateOrder where k != \"#b\" && BleStateReplayPolicy.mayReplay(k) {"),
+      "The production send and reconnect boundaries both use the tested replay policy")
 let payloads = [Data([1]), Data([2]), Data([3])]
 var writer = BleBulkWriteQueue()
 writer.replace(type: 3, id: 1, packets: payloads)

@@ -286,10 +286,9 @@ final class BleLink: NSObject, ObservableObject {
             lastImg.removeAll()
             queue.removeAll { $0.key?.hasPrefix("B") == true || [LaneGuidance.clear, "#GPX", "#MR"].contains($0.key ?? "") }
         }
-        // Lane rows are session scoped: NaviBridge re-encodes its live row when
-        // the link is ready instead of replaying it as an unbounded BLE state.
+        // Lane rows are session scoped; positions require a genuine new fix.
         if k == LaneGuidance.clear && !isReady { return }
-        if k != "P" && k != LaneGuidance.clear {
+        if BleStateReplayPolicy.mayReplay(k) {
             if lastState[k] == nil { stateOrder.append(k) }
             lastState[k] = msg
         }
@@ -586,7 +585,7 @@ final class BleLink: NSObject, ObservableObject {
         bulkQ.reset(); bulkBarrier.reset(); bulkWriteSerial += 1
         mapReceipt.reset(); mapMeter.reset(); mapReceiptSerial += 1; lastWasCommand = false
         if let b = lastState["#b"] { enqueue("#b", Data(b.utf8)) }
-        for k in stateOrder where k != "#b" {
+        for k in stateOrder where k != "#b" && BleStateReplayPolicy.mayReplay(k) {
             if let v = lastState[k] { enqueue(k, Data(LaneGuidance.compatiblePacket(v, blankSupported: laneBlankSupported).utf8)) }
         }
         for (slot, img) in lastImg { enqueueImage(slot: slot, w: img.w, h: img.h, data: img.data) }

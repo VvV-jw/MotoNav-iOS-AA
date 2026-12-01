@@ -162,6 +162,24 @@ do {
           "Rounding at north and excessive speed cannot produce an invalid protocol value")
 }
 
+// Retained map/track data may be resent; an old position must remain old.
+for trackOnly in [false, true] {
+    resetBoundaries()
+    Settings.shared.mapOn = false
+    let clock = Clock(), builder = Builder()
+    let feeder = MapFeeder(cache: newCache("no-position-replay-\(trackOnly)", clock: clock),
+        now: { clock.date }, buildPacket: builder.build)
+    feeder.onNaviStart(trackOnly: trackOnly)
+    locate(feeder, frame: reference, x: 0, bearing: 90)
+    let before = ble.commands.filter { $0.hasPrefix("#p,") }.count
+    clock.advance(45)
+    feeder.resendAll()
+    feeder.retryPendingTransfers()
+    drain()
+    check(before == 1 && ble.commands.filter({ $0.hasPrefix("#p,") }).count == before,
+          "Map/track reconnect retries never turn a 45-second-old coordinate into a new position")
+    feeder.onNaviEnd()
+}
 // Replay the preceding Settings flow against the same production controller:
 // resetChunk discards the complete packet while its replacement provider waits.
 var legacyStyleResetDroppedHandoff = false
