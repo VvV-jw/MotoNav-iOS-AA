@@ -377,7 +377,10 @@ final class AppPagesUITests: XCTestCase {
         let picker = app.segmentedControls["home.travelMode"]
         XCTAssertTrue(picker.buttons.matching(NSPredicate(format: "label == %@", "摩托车")).firstMatch.exists)
         XCTAssertTrue(picker.buttons.matching(NSPredicate(format: "label == %@", "汽车")).firstMatch.exists)
-        XCTAssertTrue(app.staticTexts["测试目的地"].exists)
+        let destination = app.buttons["home.route.destination"]
+        XCTAssertTrue(destination.waitForExistence(timeout: 5))
+        XCTAssertTrue(destination.label.contains("测试目的地"),
+                      "The selected destination remains visible in the route endpoint control")
         let preference = app.descendants(matching: .any).matching(identifier: "home.route.preferences").firstMatch
         reveal(preference, app: app)
         preference.tap()
