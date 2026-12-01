@@ -8,6 +8,11 @@ on:
         type: string
         required: false
         default: ''
+      test_filter:
+        description: 'Optional AppPagesUITests/testName for diagnostics without page captures'
+        type: string
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -19,7 +24,7 @@ concurrency:
 
 jobs:
   native-pages:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -28,6 +33,8 @@ jobs:
       - name: Capture stable native pages and verify controls
         if: ${{ inputs.reuse_capture_run == '' }}
         shell: bash
+        env:
+          MOTONAV_UI_TEST_FILTER: ${{ inputs.test_filter }}
         run: |
           set -euo pipefail
           mkdir -p output/ios/logs

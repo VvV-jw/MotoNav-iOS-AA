@@ -6,6 +6,11 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="$ROOT/output/ios/app-pages"
 BUILD="$ROOT/.build/app-pages-preview"
 DERIVED="$BUILD/DerivedData"
+TEST_FILTER="${MOTONAV_UI_TEST_FILTER:-}"
+if [[ -n "$TEST_FILTER" && ! "$TEST_FILTER" =~ ^AppPagesUITests/test[A-Za-z0-9_]+$ ]]; then
+  printf 'Invalid native UI diagnostic test filter.\n' >&2
+  exit 2
+fi
 mkdir -p "$OUT" "$ROOT/output/ios/logs"
 python3 "$ROOT/ios/previews/create-app-pages-project.py"
 PROJECT="$BUILD/MotoNavPages.xcodeproj"
@@ -57,6 +62,7 @@ SCENES=(
 for scene in "${SCENES[@]}"; do
   if [[ "$scene" != *night* ]]; then SCENES+=("${scene}-night"); fi
 done
+if [[ -z "$TEST_FILTER" ]]; then
 python3 - "$DEVICE" "$OUT" "$BUILD" "${SCENES[@]}" <<'PY'
 from pathlib import Path
 import hashlib, json, shutil, subprocess, sys, time
@@ -88,11 +94,15 @@ for scene in dict.fromkeys(sys.argv[4:]):
         raise AssertionError(f'No stable, nonempty native frame for {scene}; last attempts={attempts}; last audit={audit if attempts else None}')
 (out/'capture-readiness.json').write_text(json.dumps({'method':'Active-scene display-frame marker + CoreGraphics nonempty-body audit + two identical consecutive captures','scenes':records},ensure_ascii=False,indent=2)+'\n')
 PY
-python3 - "$PROJECT" "$DEVICE" "$DERIVED" "$OUT" <<'PY'
+fi
+python3 - "$PROJECT" "$DEVICE" "$DERIVED" "$OUT" "$TEST_FILTER" <<'PY'
 from pathlib import Path
 import json, subprocess, sys
 result=Path(sys.argv[4])/'AppPagesUITests.xcresult'
-test_process=subprocess.run(['xcodebuild','-quiet','-project',sys.argv[1],'-scheme','MotoNavPages','-destination','id='+sys.argv[2],'-derivedDataPath',sys.argv[3],'-parallel-testing-enabled','NO','-resultBundlePath',str(result),'test-without-building'],check=False,timeout=900)
+test_filter=sys.argv[5]
+arguments=['xcodebuild','-project',sys.argv[1],'-scheme','MotoNavPages','-destination','id='+sys.argv[2],'-derivedDataPath',sys.argv[3],'-parallel-testing-enabled','NO','-resultBundlePath',str(result)]
+if test_filter: arguments+=['-only-testing:MotoNavPagesUITests/'+test_filter]
+test_process=subprocess.run(arguments+['test-without-building'],check=False,timeout=900)
 # Verify the installed Xcode's command syntax before using it. Xcode 16 emits
 # JSON by default; only pass --format when its own help advertises that option.
 command=['xcrun','xcresulttool','get','test-results','summary']
@@ -106,12 +116,20 @@ summary=json.loads(actual.stdout)
 if test_process.returncode:
     print('UI test result summary:',json.dumps(summary,ensure_ascii=False)[:12000],flush=True)
 assert test_process.returncode==0, 'UI tests failed; details saved in ui-tests-summary.json'
-assert summary['totalTestCount']==25, summary
+expected=1 if test_filter else 25
+if test_filter:
+    assert summary['totalTestCount']==1, summary
+else:
+    assert summary['totalTestCount']==25, summary
 assert summary['failedTests']==0, summary
 assert summary['skippedTests']==0, summary
-assert summary['passedTests']==25, summary
-print('PASS xcresult verified: 25 passed, 0 failed, 0 skipped.')
+assert summary['passedTests']==expected, summary
+print(f'PASS xcresult verified: {expected} passed, 0 failed, 0 skipped.')
 PY
+if [[ -n "$TEST_FILTER" ]]; then
+  printf 'Diagnostic test completed; full-page validation was not requested.\n'
+  exit 0
+fi
 python3 - "$OUT" "$RUNTIME" "$ROOT" <<'PY'
 from pathlib import Path
 import hashlib, json, struct, sys
