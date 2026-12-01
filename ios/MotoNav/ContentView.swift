@@ -1041,7 +1041,6 @@ struct HomeSearchWorkspace: View {
             if autofocus { DispatchQueue.main.async { inputFocused = true } }
         }
         .onDisappear { search.clear() }
-        .accessibilityIdentifier("home.search.workspace")
     }
 
     private var searchHeader: some View {
@@ -1313,6 +1312,7 @@ private struct HomePlaceDetails: View {
                     .accessibilityIdentifier("home.map.confirm")
             }
         }.padding(.top, 18)
+            .accessibilityElement(children: .contain)
             .accessibilityIdentifier("home.place.details")
     }
 }

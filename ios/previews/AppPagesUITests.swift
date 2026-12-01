@@ -117,12 +117,15 @@ final class AppPagesUITests: XCTestCase {
         tab.tap()
     }
 
-    private func reveal(_ element: XCUIElement, app: XCUIApplication) {
+    private func reveal(_ element: XCUIElement, app: XCUIApplication,
+                        file: StaticString = #filePath, line: UInt = #line) {
         for _ in 0..<8 {
             if element.exists && element.isHittable { return }
             app.swipeUp()
         }
-        XCTAssertTrue(element.exists && element.isHittable)
+        XCTAssertTrue(element.exists && element.isHittable,
+                      "Control is not reachable: \(element)\n\(app.debugDescription)",
+                      file: file, line: line)
     }
 
     private func goBack(_ app: XCUIApplication) {
@@ -358,7 +361,8 @@ final class AppPagesUITests: XCTestCase {
         XCTAssertTrue(app.buttons["home.locate"].isHittable)
         app.buttons["home.search.open"].tap()
         let field = app.textFields["home.search"]
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertTrue(field.waitForExistence(timeout: 5),
+                      "Search input is unavailable:\n\(app.debugDescription)")
         field.tap(); field.typeText("test")
         XCTAssertEqual(field.value as? String, "test", "Typing stays in the independent search field")
         app.buttons["home.search.submit"].tap()
