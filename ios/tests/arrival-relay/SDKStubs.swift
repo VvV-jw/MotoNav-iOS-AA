@@ -11,6 +11,9 @@ final class AMapNaviCameraInfo: NSObject {}
 final class AMapNaviTrafficFacilityInfo: NSObject {}
 final class AMapNaviCruiseInfo: NSObject {}
 final class AMapNaviTrafficStatus: NSObject {}
+enum MapPipelineTrace {
+    static func event(_ name: String, _ fields: [String: Any] = [:]) {}
+}
 
 final class NaviBridge {
     let arrival = ArrivalPolicy()

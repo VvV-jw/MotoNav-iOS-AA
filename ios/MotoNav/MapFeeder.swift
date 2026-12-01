@@ -161,6 +161,8 @@ final class MapFeeder: ObservableObject {
     private var routeProgress = -1.0
     private var pose: (x: Double, y: Double, bearing: Double, kmh: Int)?
     private var poseAt = Date.distantPast
+    private var poseUptime: TimeInterval?
+    private var poseSerial = 0
     private var chunkBuildingsComplete = false
     private var chunkGeneratedAt: Date?
     private var pendingPreparedNode: (identity: String, node: RouteMapPlan.Node)?
@@ -291,6 +293,7 @@ final class MapFeeder: ObservableObject {
     /// Preserve prepared offline packets when navigation starts.
     func onNaviStart(trackOnly: Bool = false) {
         mapSessionActive = true
+        poseUptime = nil
         trackSession = trackOnly
         trackDisplayStarted = false
         startAutomaticRecovery()
@@ -318,7 +321,28 @@ final class MapFeeder: ObservableObject {
         readinessState.cancelPreparation(); readinessState.cancelTransfer()
         offlineProgress = .none; publishReadiness()
     }
-    func resetChunk() {
+    /// Vector palettes share the same coordinate frame and wire geometry.
+    /// Hand off the complete current packet before preparing style-specific detail.
+    func changeStyle(from previous: Int) {
+        let style = Settings.shared.theme
+        guard previous != style else { return }
+        guard mapSessionActive, MapStylePolicy.usesVector(previous), MapStylePolicy.usesVector(style),
+              haveChunk, chunkType == Self.TYPE_CHUNK, let bytes = chunkBytes else {
+            resetChunk()
+            return
+        }
+        let retained = PreparedChunk(bytes: bytes, cx: chunkCx, cy: chunkCy, sat: false,
+            type: Self.TYPE_CHUNK, info: currentPrepared?.info ?? "复用当前完整矢量路网", src: Settings.shared.mapSource,
+            generatedAt: chunkGeneratedAt ?? now(), style: style)
+        resetChunk(restartRoute: false)
+        acceptPreparedChunk(retained, roadWireBytes: nil)
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self, Settings.shared.theme == style else { return }
+            if self.preparedCoords.count >= 2 { self.restartPreparedRoute() }
+            if self.mapSessionActive, self.hasFreshPose { self.updateCurrentMap(force: true) }
+        }
+    }
+    func resetChunk(restartRoute: Bool = true) {
         stagedChunk = nil; chunkDeliveryStartedAt = nil
         chunkWire = nil
         deferredRoofs = nil; upgradeBase = nil; currentPrepared = nil; chunkRoadWireBytes = 0; nextRoadReserveWireBytes = 0
@@ -331,7 +355,7 @@ final class MapFeeder: ObservableObject {
         currentRefreshBoundary = nil
         readinessState.reset(); offlineProgress = .none; publishReadiness()
         closeOfflinePreparation(); offlineMaps = nil; offlineKey = ""; routeProgress = -1
-        if preparedCoords.count >= 2 { restartPreparedRoute() }
+        if restartRoute, preparedCoords.count >= 2 { restartPreparedRoute() }
     }
     func onBuildingCapability() {
         guard buildingMode else { return }
@@ -681,15 +705,6 @@ final class MapFeeder: ObservableObject {
         } else {
             lastBearing = nil
         }
-        pose = (x, y, hdg, kmh)
-        poseAt = now()
-        publishReadiness()
-        if enabled, Settings.shared.mapSource == Self.SRC_AMAP, now().timeIntervalSince(lastCoverageTrace) >= 2 {
-            lastCoverageTrace = now()
-            MapPipelineTrace.event("view-coverage", ["kmh": kmh, "ready": BleLink.shared.isReady,
-                "sentCovered": haveChunk && MapCoveragePolicy.covers(x: x, y: y, cx: chunkCx, cy: chunkCy, kmh: max(120, kmh), half: mapHalf),
-                "confirmedCovered": confirmedCenter.map { MapCoveragePolicy.covers(x: x, y: y, cx: $0.x, cy: $0.y, kmh: max(120, kmh), half: mapHalf) } ?? false])
-        }
         let positionPacket = "#p,\(f.id),\(wireX),\(wireY),\(Int(hdg.rounded()) % 360),\(kmh)"
         if trackSession {
             BleLink.shared.sendOnce(positionPacket)
@@ -699,6 +714,22 @@ final class MapFeeder: ObservableObject {
             }
         } else {
             BleLink.shared.send(positionPacket)
+        }
+        let uptime = ProcessInfo.processInfo.systemUptime
+        poseSerial = poseSerial < 1_000_000_000 ? poseSerial + 1 : 1
+        MapPipelineTrace.event("pose-accepted", ["seq": poseSerial, "kmh": kmh,
+            "gapMs": poseUptime.map { max(0, uptime - $0) * 1000 } ?? 0,
+            "ready": BleLink.shared.isReady])
+        poseUptime = uptime
+        pose = (x, y, hdg, kmh)
+        poseAt = now()
+        // Position delivery precedes map status publishing and preparation work.
+        publishReadiness()
+        if enabled, Settings.shared.mapSource == Self.SRC_AMAP, now().timeIntervalSince(lastCoverageTrace) >= 2 {
+            lastCoverageTrace = now()
+            MapPipelineTrace.event("view-coverage", ["kmh": kmh, "ready": BleLink.shared.isReady,
+                "sentCovered": haveChunk && MapCoveragePolicy.covers(x: x, y: y, cx: chunkCx, cy: chunkCy, kmh: max(120, kmh), half: mapHalf),
+                "confirmedCovered": confirmedCenter.map { MapCoveragePolicy.covers(x: x, y: y, cx: $0.x, cy: $0.y, kmh: max(120, kmh), half: mapHalf) } ?? false])
         }
         if ghostCoords != nil && ghostBytes == nil { encodeGhost() }
         updateCurrentMap()

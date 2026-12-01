@@ -119,6 +119,8 @@ final class NaviBridge: ObservableObject {
     @Published var uiDist = 300
     @Published var uiSpeed = 0
     @Published var uiLightDist = -1
+    @Published var uiLaneImage: UIImage?
+    @Published var uiLaneCount = 0
     @Published var uiRemainM = 0
     @Published var uiRemainS = 0
     @Published var uiSuggestMin = 0
@@ -319,7 +321,7 @@ final class MapFeeder: ObservableObject {
     @Published private(set) var currentMapMessage = ""
     private var currentMapRefreshCount = 0
     var continueCount = 0, discardCount = 0
-    func resetChunk() {}; func resendAll() {}; func refreshCacheInfo() {}
+    func resetChunk() {}; func changeStyle(from previous: Int) {}; func resendAll() {}; func refreshCacheInfo() {}
     func refreshCurrentMap() {
         guard Settings.shared.mapOn, Settings.shared.theme != 11 else { return }
         currentMapRefreshCount += 1

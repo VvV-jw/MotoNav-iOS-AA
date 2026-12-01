@@ -7,6 +7,19 @@ enum AppPageScenario {
     static let scene = ProcessInfo.processInfo.arguments.dropFirst().first(where: { $0.hasPrefix("page-") }) ?? "page-home-top"
     static var baseScene: String { scene.hasSuffix("-night") ? String(scene.dropLast(6)) : scene }
     static var largeFont: Bool { scene.contains("large-font") }
+    static var sampleLaneImage: UIImage {
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 216, height: 40))
+        return renderer.image { _ in
+            UIColor(white: 0.08, alpha: 0.9).setFill()
+            UIRectFill(CGRect(x: 0, y: 0, width: 216, height: 40))
+            let symbols = ["arrow.turn.up.left", "arrow.up", "arrow.up", "arrow.turn.up.right"]
+            for (index, symbol) in symbols.enumerated() {
+                UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 26, weight: .semibold))?
+                    .withTintColor(index == 0 ? .gray : .white, renderingMode: .alwaysOriginal)
+                    .draw(in: CGRect(x: CGFloat(15 + index * 52), y: 5, width: 28, height: 30))
+            }
+        }
+    }
     static let sampleVias: [JourneyPoint] = [
         .init(name: "测试补给站", lat: 30.001, lng: 120.001),
         .init(name: "测试观景台", lat: 30.002, lng: 120.002),
@@ -78,6 +91,10 @@ enum AppPageScenario {
         if scene.contains("navigation-drive") || scene.contains("home-active") {
             NaviBridge.shared.navigating = true; NaviBridge.shared.emulating = true
             NaviBridge.shared.vias = sampleVias.map { .init(lat: $0.lat, lng: $0.lng, name: $0.name) }
+        }
+        if scene.contains("navigation-drive") {
+            NaviBridge.shared.uiLaneImage = sampleLaneImage
+            NaviBridge.shared.uiLaneCount = 4
         }
         if scene.contains("home-cruising") {
             NaviBridge.shared.cruising = true

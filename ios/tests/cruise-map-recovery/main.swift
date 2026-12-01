@@ -107,6 +107,13 @@ do {
         now: { clock.date }, buildPacket: builder.build)
     feeder.onNaviStart()
     defer { feeder.onNaviEnd() }
+    MapPipelineTrace.onEvent = { name in
+        if name == "pose-accepted" {
+            check(ble.commands.last?.hasPrefix("#p,") == true,
+                  "Validated position is queued before map status publishing or preparation")
+        }
+    }
+    defer { MapPipelineTrace.onEvent = nil }
     var policy = NavigationPosePolicy()
     func sdkPosition(x: Double, heading: Double, uptime: TimeInterval) -> Bool {
         var next = policy
@@ -153,6 +160,101 @@ do {
     check(feeder.onLocation(lat: 31, lng: 121, bearing: 359.8, kmh: Int.max) &&
           latestPosition()[4] == "0" && latestPosition()[5] == "500",
           "Rounding at north and excessive speed cannot produce an invalid protocol value")
+}
+
+// Replay the preceding Settings flow against the same production controller:
+// resetChunk discards the complete packet while its replacement provider waits.
+var legacyStyleResetDroppedHandoff = false
+do {
+    resetBoundaries()
+    let clock = Clock(), builder = Builder()
+    builder.action = { index, request, token in
+        if index > 1 {
+            while !token.isCancelled { Thread.sleep(forTimeInterval: 0.005) }
+            throw GtaVectorMaps.MapError.cancelled
+        }
+        return packet(request)
+    }
+    let feeder = MapFeeder(cache: newCache("legacy-style-reset", clock: clock),
+        now: { clock.date }, buildPacket: builder.build)
+    feeder.onNaviStart()
+    locate(feeder, frame: reference, x: 0, bearing: 90)
+    waitFor("legacy flow initial geometry") { ble.maps.count == 1 }
+    ble.deliverAck(ble.maps[0], to: feeder)
+    let current = ble.maps.count, frameID = feeder.frame!.id
+    Settings.shared.theme = MapStylePolicy.gta6
+    feeder.resetChunk()
+    clock.advance(1)
+    locate(feeder, frame: reference, x: 10, bearing: 90)
+    waitFor("legacy flow replacement provider waits") { builder.requests.count == 2 }
+    drain()
+    legacyStyleResetDroppedHandoff = ble.maps.count == current && !feeder.chunkAcked
+    check(legacyStyleResetDroppedHandoff,
+          "Baseline reproduction: destructive style reset supplies no complete geometry while replacement waits")
+    check(feeder.frame?.id == frameID && ble.commands.filter({ $0.hasPrefix("#p,") }).count == 2,
+          "Baseline isolates lost geometry handoff rather than claiming that new position callbacks stopped")
+    feeder.onNaviEnd()
+    drain()
+}
+
+// Switching vector palettes can hand off the already complete geometry without
+// waiting for a style-specific provider/cache worker. True fixes stay independent.
+do {
+    resetBoundaries()
+    let clock = Clock(), builder = Builder()
+    let releaseReplacement = DispatchSemaphore(value: 0)
+    builder.action = { index, request, token in
+        if index > 1 {
+            while releaseReplacement.wait(timeout: .now() + 0.01) == .timedOut {
+                if token.isCancelled { throw GtaVectorMaps.MapError.cancelled }
+            }
+        }
+        return packet(request)
+    }
+    let feeder = MapFeeder(cache: newCache("style-handoff", clock: clock),
+        now: { clock.date }, buildPacket: builder.build)
+    feeder.onNaviStart()
+    locate(feeder, frame: reference, x: 0, bearing: 90)
+    waitFor("current geometry before palette change") { ble.maps.count == 1 }
+    let original = ble.maps[0], frame = feeder.frame!
+    ble.deliverAck(original, to: feeder)
+    let positionsBefore = ble.commands.filter { $0.hasPrefix("#p,") }.count
+    Settings.shared.theme = MapStylePolicy.gta6
+    feeder.changeStyle(from: MapStylePolicy.gta5)
+    waitFor("complete retained geometry delivered before provider replacement") { ble.maps.count >= 2 }
+    let retained = ble.maps[1]
+    check(legacyStyleResetDroppedHandoff && retained.bytes == original.bytes,
+          "The new style handoff supplies complete geometry under the identical blocked-provider condition")
+    check(retained.bytes == original.bytes && retained.id != original.id,
+          "Palette handoff reuses exact complete geometry under a fresh transfer identity")
+    check(feeder.frame?.id == frame.id, "Style change retains the navigation coordinate frame")
+    check(!feeder.chunkAcked, "Retained geometry still requires its own receipt acknowledgement")
+    var issuedPositionsAt: [Date] = []
+    ble.onSend = { message in
+        if message.hasPrefix("#p,") { issuedPositionsAt.append(clock.date) }
+    }
+    for second in 1...12 {
+        clock.advance(1)
+        locate(feeder, frame: frame, x: Double(second) * 10, bearing: 90)
+    }
+    let positions = ble.commands.filter { $0.hasPrefix("#p,") }
+    check(positions.count == positionsBefore + 12,
+          "A replacement delayed longer than the watchdog cannot suppress genuinely new fixes")
+    check(issuedPositionsAt.count == 12 &&
+          zip(issuedPositionsAt.dropFirst(), issuedPositionsAt).allSatisfy { $0.timeIntervalSince($1) == 1 },
+          "The production position boundary issues each new fix at its replay time while map preparation waits")
+    check(!ble.commands.contains("C") && !ble.commands.contains("#z,0"),
+          "Changing a palette never emits an end-navigation or end-cruise command")
+    check(positions.suffix(12).allSatisfy { $0.split(separator: ",")[1] == Substring(String(frame.id)) },
+          "Every fresh fix retains its session coordinate frame throughout style handoff")
+    ble.deliverAck(original, to: feeder)
+    check(!feeder.chunkAcked, "A previous palette's late receipt cannot confirm the new identity")
+    ble.deliverAck(retained, to: feeder)
+    check(feeder.chunkAcked, "The retained geometry can complete without waiting for the provider")
+    releaseReplacement.signal()
+    ble.onSend = nil
+    feeder.onNaviEnd()
+    drain()
 }
 
 // Use the real controller for every theme, including the previously map-free

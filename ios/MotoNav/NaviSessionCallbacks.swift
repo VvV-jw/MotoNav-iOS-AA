@@ -98,7 +98,12 @@ final class NaviSessionCallbacks: NSObject {
 
     @objc(driveManager:updateNaviLocation:)
     func mnLocation(_ m: AMapNaviDriveManager, location l: AMapNaviLocation?) {
-        deliver { bridge in bridge.mnLocation(m, location: l) }
+        let received = ProcessInfo.processInfo.systemUptime
+        deliver { bridge in
+            MapPipelineTrace.event("pose-callback", [
+                "queueWaitMs": max(0, ProcessInfo.processInfo.systemUptime - received) * 1000])
+            bridge.mnLocation(m, location: l)
+        }
     }
 
     @objc(driveManager:updateCameraInfos:)

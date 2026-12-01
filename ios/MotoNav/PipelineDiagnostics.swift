@@ -86,6 +86,7 @@ final class PipelineDiagnostics: @unchecked Sendable {
     }
     private var capture: Capture?
     private var captureNumber = 0
+    private var poseSamples: [String: TimeInterval] = [:]
     private struct Transfer {
         let id: Int
         let queued: TimeInterval
@@ -100,6 +101,8 @@ final class PipelineDiagnostics: @unchecked Sendable {
         "recording-start": "phone", "recording-stop": "phone",
         "preparation-state": "phone", "route-coverage": "phone", "prefetch-policy": "phone",
         "view-coverage": "phone", "movement-cancel": "phone",
+        "style-change": "phone", "pose-callback": "phone", "pose-accepted": "phone",
+        "pose-issued": "ble", "pose-source": "phone",
         "packet-outside-view": "phone", "base-kept-inflight": "phone",
         "map-staged": "phone", "cache-map-selected": "phone", "roof-deferred": "phone",
         "map-manual-refresh": "phone", "map-obsolete-replaced": "phone",
@@ -122,7 +125,7 @@ final class PipelineDiagnostics: @unchecked Sendable {
         "baseLayerMs", "roadsMs", "routeMs", "markersMs", "vignetteMs", "symbolsMs",
         "ringMs", "speedMs", "lanesMs", "badgeMs", "hintsMs",
         "job", "size", "seconds", "components", "pixels", "captureMs", "buildingMs", "rate", "probe",
-        "availableBlocks", "totalBlocks", "coverageState", "coverageChecks"
+        "availableBlocks", "totalBlocks", "coverageState", "coverageChecks", "gapMs", "previousTheme"
     ]
     private static let boolFields: Set<String> = [
         "ready", "buildings", "baseReady", "needsCoverage", "nextBlock", "response", "automatic",
@@ -147,6 +150,7 @@ final class PipelineDiagnostics: @unchecked Sendable {
         if value {
             entries.removeAll(keepingCapacity: true); sizes.removeAll(keepingCapacity: true)
             preparation.removeAll(); transfers.removeAll(); capture = nil; captureNumber = 0
+            poseSamples.removeAll()
             storedBytes = 0; dropped = 0
             session = UUID().uuidString; start = clock(); enabled = true
             append("recording-start", fields: [:], now: start)
@@ -161,6 +165,12 @@ final class PipelineDiagnostics: @unchecked Sendable {
         guard enabled, Self.eventStages[name] != nil else { return }
         let now = clock()
         var safe = Self.sanitize(fields)
+        if name.hasPrefix("pose-") {
+            let delayed = (safe["gapMs"] as? Double ?? 0) >= 2500 ||
+                (safe["queueWaitMs"] as? Double ?? 0) >= 500
+            if !delayed, let previous = poseSamples[name], now - previous < 2 { return }
+            poseSamples[name] = now
+        }
         // Capture jobs are internally generated UUIDs. Correlate the one active
         // screenshot lease in memory and export a short numeric job, never a UUID.
         if let key = fields["job"] as? String, UUID(uuidString: key) != nil {

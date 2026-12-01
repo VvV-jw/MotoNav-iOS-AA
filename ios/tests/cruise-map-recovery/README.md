@@ -25,6 +25,8 @@ The replay covers:
 - Retained-packet acknowledgement retries while map preparation is memory-paused.
 - Fixed 180/200 km/h poses avoiding repeated same-center preparation or delivery.
 - Rich POI caches preserved while sending AA13-compatible legacy wire packets.
+- Vector palette changes immediately reusing complete geometry with a fresh receipt identity.
+- New position packets issued at their replay times while style-specific preparation waits.
 
 It does not simulate radio reception, actual road coverage or an iOS background
 execution budget. Device ride verification is still necessary.

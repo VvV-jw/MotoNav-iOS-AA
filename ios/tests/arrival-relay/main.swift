@@ -7,6 +7,17 @@ func check(_ condition: Bool, _ message: String) {
 }
 let bridge = NaviBridge()
 let manager = AMapNaviDriveManager()
+let nativeLanes = LaneGuidance.nativeRow(background: " 16 | 0 | 3 | 23 ", selected: "1|0|255|255")
+check(nativeLanes?.count == 4 && nativeLanes?.background == "16|0|3|23",
+      "Phone native renderer retains actual modern lane codes and physical count")
+check(LaneGuidance.nativeRow(background: "0||3", selected: "0|255|3") == nil,
+      "A missing physical lane cannot shift the phone's recommendations")
+check(LaneGuidance.nativeRow(background: "0|22|3", selected: "0|255|3") == nil,
+      "An undocumented native direction is not guessed")
+check(LaneGuidance.nativeRow(background: "255|0", selected: "255|0") == nil,
+      "The prohibited foreground marker cannot become a background direction")
+check(LaneGuidance.nativeRow(background: "0|3", selected: "0") == nil,
+      "Phone native lane input requires one selection value for every lane")
 let straight = LaneGuidance.encode(background: "1|0|0|4", selected: "255|0|0|0")
 check(straight.packet == "#j,1f000040" && straight.count == 4, "provider straight-through lane row keeps exact lane positions")
 let turn = LaneGuidance.encode(background: "1|2|0|3", selected: "1|1|255|255")

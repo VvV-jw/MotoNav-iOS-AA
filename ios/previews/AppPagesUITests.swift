@@ -259,6 +259,9 @@ final class AppPagesUITests: XCTestCase {
         XCTAssertTrue(voice.isHittable)
         XCTAssertTrue(speed.waitForExistence(timeout: 5))
         XCTAssertTrue(speed.isHittable)
+        let lanes = app.images["navigation.sdk.lanes"]
+        XCTAssertTrue(lanes.exists)
+        XCTAssertTrue(lanes.label.contains("4 条车道"))
     }
 
     func testJourneyLibraryEmptyRenameAndDelete() {

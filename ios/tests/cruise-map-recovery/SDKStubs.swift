@@ -31,13 +31,14 @@ final class BleLink {
     var mapBytesPerSecond: Double? = 10_000
     private(set) var transfers: [Transfer] = []
     private(set) var commands: [String] = []
+    var onSend: ((String) -> Void)?
     private(set) var cancellations = 0
     var writer = BleBulkWriteQueue()
     private var receipt: BleMapReceipt.Identity?
     var bulkPending: Bool { writer.hasData || receipt != nil }
     var maps: [Transfer] { transfers.filter { $0.type == 1 || $0.type == 3 } }
 
-    func send(_ message: String) { commands.append(message) }
+    func send(_ message: String) { commands.append(message); onSend?(message) }
     func sendOnce(_ message: String) { send(message) }
     func sendBulk(type: Int, id: Int, data: Data) {
         guard isReady else { return }
@@ -80,6 +81,7 @@ final class BleLink {
         buildingsSupported = false; rasterCompressionSupported = false
         mapBytesPerSecond = 10_000
         transfers.removeAll(); commands.removeAll(); cancellations = 0
+        onSend = nil
         writer.reset(); receipt = nil
     }
 }
@@ -171,8 +173,10 @@ final class PreparationRecoveryStore {
 enum MapPipelineTrace {
     private static let lock = NSLock()
     private static var events: [String] = []
+    static var onEvent: ((String) -> Void)?
     static func event(_ name: String, _ fields: [String: Any] = [:]) {
         lock.lock(); events.append(name); lock.unlock()
+        onEvent?(name)
     }
     static func count(_ name: String) -> Int {
         lock.lock(); defer { lock.unlock() }; return events.filter { $0 == name }.count

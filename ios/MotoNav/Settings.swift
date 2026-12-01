@@ -58,11 +58,13 @@ final class Settings: ObservableObject {
     @Published var theme: Int {
         didSet {
             ud.set(theme, forKey: "map_theme")
+            if oldValue != theme {
+                MapPipelineTrace.event("style-change", ["previousTheme": oldValue, "theme": theme])
+            }
             BleLink.shared.cancelMapBulk()
             BleLink.shared.send("#t,\(theme),1")
             syncBuildingContinuity()
-            // 卫星图和普通地图的数据不一样：切换时重新下载
-            if oldValue != theme { MapFeeder.shared.resetChunk() }
+            if oldValue != theme { MapFeeder.shared.changeStyle(from: oldValue) }
         }
     }
     // iOS v0.2 小地图

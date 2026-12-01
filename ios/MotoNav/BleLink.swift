@@ -70,7 +70,11 @@ final class BleLink: NSObject, ObservableObject {
     private var retryAfter=0.0
 
     // 发送队列
-    private struct Out { let key: String?; var data: Data }
+    private struct Out {
+        let key: String?
+        var data: Data
+        var queuedAt = ProcessInfo.processInfo.systemUptime
+    }
     private var queue: [Out] = []
     private var bulkQ = BleBulkWriteQueue()
     private var bulkWriteSerial = 0
@@ -88,6 +92,7 @@ final class BleLink: NSObject, ObservableObject {
     private var lastWriteAt = Date.distantPast
     private var writePacer = BleWritePacer()
     private var pumpScheduled = false
+    private var lastPoseIssuedAt: TimeInterval?
 
     /// 圆屏发来的通知（主线程回调）
     var onNotify: ((String) -> Void)?
@@ -419,7 +424,10 @@ final class BleLink: NSObject, ObservableObject {
     @Published var bulkKB = 0                         // 累计发了多少 KB 地图数据（调试用）
 
     private func enqueue(_ key: String, _ data: Data) {
-        if let i = queue.firstIndex(where: { $0.key == key }) { queue[i].data = data }
+        if let i = queue.firstIndex(where: { $0.key == key }) {
+            queue[i].data = data
+            queue[i].queuedAt = ProcessInfo.processInfo.systemUptime
+        }
         else { queue.append(Out(key: key, data: data)) }
     }
 
@@ -507,6 +515,13 @@ final class BleLink: NSObject, ObservableObject {
                 lastWasCommand = choice == .command
                 let o = queue.remove(at: choice == .command ? command! : 0)
                 p.writeValue(o.data, for: rx, type: .withoutResponse)
+                if o.key == "#p" {
+                    MapPipelineTrace.event("pose-issued", [
+                        "queueWaitMs": max(0, now - o.queuedAt) * 1000,
+                        "gapMs": lastPoseIssuedAt.map { max(0, now - $0) * 1000 } ?? 0,
+                        "commandsQueued": queue.count, "bulkQueued": bulkQ.queuedCount])
+                    lastPoseIssuedAt = now
+                }
                 sentCount += 1
                 if o.key?.hasPrefix("B") != true, o.key != "P" { lastSent = String(data: o.data, encoding: .utf8) ?? "" }
             }
@@ -564,6 +579,7 @@ final class BleLink: NSObject, ObservableObject {
         handshake.begin(.ready,now:ProcessInfo.processInfo.systemUptime)
         connectionRetries=0
         writePacer.reset()
+        lastPoseIssuedAt = nil
         status = "已连接（数据包 \(maxWrite) 字节）"
         MapPipelineTrace.event("link-ready", ["maxWrite": maxWrite])
         queue.removeAll()

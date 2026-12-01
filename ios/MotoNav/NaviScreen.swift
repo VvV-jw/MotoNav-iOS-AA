@@ -126,7 +126,17 @@ struct NaviScreen: View {
 
     @ViewBuilder
     private var laneStatusBanner: some View {
-        if let laneStatus = navi.motorcycleLaneNavigationStatus {
+        if let image = navi.uiLaneImage, navi.uiLaneCount > 0 {
+            Image(uiImage: image)
+                .resizable()
+                .scaledToFit()
+                .frame(maxWidth: 320, maxHeight: 52)
+                .padding(.horizontal, 10).padding(.vertical, 6)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 8))
+                .frame(maxWidth: .infinity, alignment: .center)
+                .accessibilityLabel("高德车道推荐，共 \(navi.uiLaneCount) 条车道")
+                .accessibilityIdentifier("navigation.sdk.lanes")
+        } else if let laneStatus = navi.motorcycleLaneNavigationStatus {
             Text(laneStatus)
                 .font(.caption.weight(.medium))
                 .foregroundColor(NavigationPalette.text)

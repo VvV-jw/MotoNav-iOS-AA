@@ -2,6 +2,7 @@ import Foundation
 import Combine
 import ObjectiveC
 import CoreLocation
+import UIKit
 
 /// 版本：跟随 App 版本（见 Config.swift）
 ///
@@ -51,6 +52,8 @@ final class NaviBridge: NSObject, ObservableObject {
     private static let EMU_SPEEDS = [40, 60, 100, 120]
     // 调试信息
     @Published private(set) var laneRaw = "等待高德车道信息"
+    @Published private(set) var uiLaneImage: UIImage?
+    @Published private(set) var uiLaneCount = 0
     @Published private(set) var motorcycleLaneNavigationActive: Bool?
     @Published var camRaw = "（还没收到电子眼信息）"
     @Published var extraInfo = ""
@@ -871,6 +874,7 @@ final class NaviBridge: NSObject, ObservableObject {
             timestamp: fix.timestamp, now: Date(), uptime: ProcessInfo.processInfo.systemUptime),
               MapFeeder.shared.onLocation(lat: point.lat, lng: point.lng, bearing: point.heading, kmh: point.kmh) else { return }
         navigationPose = nextPose
+        MapPipelineTrace.event("pose-source", ["source": 2, "ready": BleLink.shared.isReady])
         let kmh = point.kmh
         myLat = point.lat
         myLng = point.lng
@@ -949,6 +953,7 @@ final class NaviBridge: NSObject, ObservableObject {
         lastCamMsg = ""; lastCamAt = .distantPast; camLimit = 0; camMinDist = Int.max; lastCamMapMsg = ""
         camPts = []; cruiseCamPts = []; facPts = [:]; navFacPts = []; routeFacKey = ""; uiRemainM = 0; uiRemainS = 0
         laneRow = LaneGuidance.ActiveRow(); lastLaneMsg = ""; lastLaneSentAt = 0
+        uiLaneImage = nil; uiLaneCount = 0
         laneRaw = travelMode == .motorcycle ? "等待本次摩托车路线的高德车道信息" : "等待高德车道信息"
         motorcycleLaneNavigationActive = nil
         lastTrafficMsg = ""; lastTrafficAt = .distantPast; gpsWeakSent = false
@@ -1256,10 +1261,18 @@ final class NaviBridge: NSObject, ObservableObject {
     private func onLanes(back: String, select: String, route key: String) {
         updateLaneRoute(key)
         let now = ProcessInfo.processInfo.systemUptime
+        guard let native = LaneGuidance.nativeRow(background: back, selected: select) else {
+            clearLanes("高德车道数据格式无效，已收起以免指错车道")
+            return
+        }
+        let prior = laneRow.source
+        if prior?.background != back || prior?.selected != select || uiLaneImage == nil {
+            uiLaneImage = CreateLaneInfoImageWithLaneInfo(native.background, native.selected)
+        }
+        if uiLaneCount != native.count { uiLaneCount = native.count }
         // Retain real lane slots so a later capability reply can use the same row.
         let supportBlanks = BleLink.shared.laneBlankSupported
         let validated = LaneGuidance.encode(background: back, selected: select, blankUnsupported: true)
-        guard validated.count > 0 else { clearLanes(validated.diagnostic); return }
         laneRow.receive(background: back, selected: select, route: key, now: now)
         let row = supportBlanks || validated.packet == LaneGuidance.clear
             ? validated : LaneGuidance.encode(background: back, selected: select)
@@ -1277,6 +1290,8 @@ final class NaviBridge: NSObject, ObservableObject {
 
     private func clearLanes(_ reason: String) {
         laneRow.clear()
+        if uiLaneImage != nil { uiLaneImage = nil }
+        if uiLaneCount != 0 { uiLaneCount = 0 }
         lastLaneSentAt = 0
         if laneRaw != reason { laneRaw = reason }
         if lastLaneMsg != LaneGuidance.clear { lastLaneMsg = LaneGuidance.clear; BleLink.shared.send(LaneGuidance.clear) }
@@ -1699,6 +1714,7 @@ extension NaviBridge {
             heading: l.heading, kmh: kmh, uptime: ProcessInfo.processInfo.systemUptime),
               MapFeeder.shared.onLocation(lat: point.lat, lng: point.lng, bearing: point.heading, kmh: point.kmh) else { return }
         navigationPose = nextPose
+        MapPipelineTrace.event("pose-source", ["source": 1, "ready": BleLink.shared.isReady])
         myLat = point.lat; myLng = point.lng
         // Checkpoints retain only future manually chosen stops. Runtime routing
         // and recording keep their existing data and progression unchanged.

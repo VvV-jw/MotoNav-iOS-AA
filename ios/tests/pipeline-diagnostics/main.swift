@@ -84,6 +84,25 @@ collector.event("bulk-cancel", ["type": 1])
 collector.event("bulk-ack", ["type": 1, "id": 9])
 check(try fields(collector, "bulk-ack")["transferMs"] == nil, "Style cancellation clears its transfer timer")
 
+collector.event("style-change", ["previousTheme": 12, "theme": 14, "message": "private navigation text"])
+check(try fields(collector, "style-change").count == 2,
+      "Style transition diagnostics retain only palette numbers")
+collector.event("pose-accepted", ["seq": 1, "gapMs": 1000, "latitude": 31, "longitude": 121])
+let beforePoseBurst = collector.sampleCount
+for n in 2...20 { collector.event("pose-accepted", ["seq": n, "gapMs": 1000]) }
+check(collector.sampleCount == beforePoseBurst, "Normal pose diagnostics are sampled instead of flooding the bounded ring")
+now += 0.1
+collector.event("pose-accepted", ["seq": 21, "gapMs": 11_000])
+check(try fields(collector, "pose-accepted")["gapMs"] as? Double == 11_000,
+      "An actual source gap bypasses normal sampling")
+collector.event("pose-issued", ["queueWaitMs": 700, "gapMs": 1000, "message": "#p,private-coordinate"])
+let issuedPoseStage = try row(collector, "pose-issued")["stage"] as? String
+check(try fields(collector, "pose-issued").count == 2 && issuedPoseStage == "ble",
+      "Slow position delivery is measured independently without storing raw coordinates")
+collector.event("pose-callback", ["queueWaitMs": 600])
+check(try fields(collector, "pose-callback")["queueWaitMs"] as? Double == 600,
+      "SDK callback main-queue delay remains distinguishable from BLE delay")
+
 let screen = PipelineDiagnostics.screenFields(["S", "13.6", "73.5", "23", "80", "48.2", "2.5", "1", "45", "2"])!
 collector.event("screen-stats", screen)
 check(try fields(collector, "screen-stats")["fps"] as? Double == 13.6, "Recorded FPS comes from firmware statistics")

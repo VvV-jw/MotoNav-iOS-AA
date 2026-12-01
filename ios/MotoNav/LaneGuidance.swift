@@ -10,6 +10,35 @@ enum LaneGuidance {
     }
     static let clear = "#j"
 
+    struct NativeRow: Equatable {
+        let background: String, selected: String
+        let count: Int
+    }
+
+    /// Preserve modern SDK directions for its own image renderer. The display's
+    /// legacy nibble encoding is a separate capability and must not hide this row.
+    static func nativeRow(background: String, selected: String) -> NativeRow? {
+        let bg = background.split(separator: "|", omittingEmptySubsequences: false)
+        let fg = selected.split(separator: "|", omittingEmptySubsequences: false)
+        guard (1...16).contains(bg.count), bg.count == fg.count else { return nil }
+        let directions = Set(Array(0...14) + Array(16...21) + [23])
+        func values(_ fields: [Substring], foreground: Bool) -> [Int]? {
+            var result: [Int] = []
+            for field in fields {
+                let text = field.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !text.isEmpty, text.allSatisfy({ $0.isASCII && $0.isNumber }),
+                      let value = Int(text),
+                      directions.contains(value) || (foreground && value == 255) else { return nil }
+                result.append(value)
+            }
+            return result
+        }
+        guard let back = values(bg, foreground: false),
+              let front = values(fg, foreground: true) else { return nil }
+        return NativeRow(background: back.map(String.init).joined(separator: "|"),
+            selected: front.map(String.init).joined(separator: "|"), count: back.count)
+    }
+
     struct ActiveRow {
         struct Source {
             let background: String
