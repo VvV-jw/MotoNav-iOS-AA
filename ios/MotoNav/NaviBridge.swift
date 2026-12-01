@@ -381,9 +381,7 @@ final class NaviBridge: NSObject, ObservableObject {
     private var lastBottomText = ""
     private var tripMeters = 0.0, tripMaxKmh = 0, tripStarted = Date()
     private var tripPosition: (lat: Double,lng: Double)?
-    private var lastSdkPositionAt: TimeInterval = 0
-    private var lastFallbackFixAt = Date.distantPast
-    private var lastNaviHeading = 0.0
+    private var navigationPose = NavigationPosePolicy()
     private var lastTrip = ""
     private var lastSpeedMsg = ""
     private var rerouting = false
@@ -865,23 +863,15 @@ final class NaviBridge: NSObject, ObservableObject {
     /// Use a new Core Location fix only when AMap's position callback has stalled.
     /// A cached pose is never resent as fresh navigation data.
     func useLocationFallback(_ fix: CLLocation) {
-        let fixAge = Date().timeIntervalSince(fix.timestamp)
         guard navigating, !emulating, !cruising,
-              arrival.acceptsGuidance(arrival.generation),
-              ProcessInfo.processInfo.systemUptime - lastSdkPositionAt >= 2.5,
-              fix.horizontalAccuracy >= 0, fix.horizontalAccuracy <= 50,
-              CLLocationCoordinate2DIsValid(fix.coordinate),
-              fix.coordinate.latitude.isFinite, fix.coordinate.longitude.isFinite,
-              fixAge >= -1, fixAge <= 3, fix.timestamp > lastFallbackFixAt else { return }
-
-        let point = MapGeo.wgsToGcj(fix.coordinate.latitude, fix.coordinate.longitude)
-        let heading = fix.course.isFinite && fix.course >= 0 && fix.course <= 360
-            ? fix.course : lastNaviHeading
-        let fixSpeed = fix.speed.isFinite && fix.speed >= 0 ? fix.speed : 0
-        let kmh = min(500, Int((fixSpeed * 3.6).rounded()))
-        lastFallbackFixAt = fix.timestamp
-        lastSdkPositionAt = ProcessInfo.processInfo.systemUptime
-        lastNaviHeading = heading.isFinite && heading >= 0 && heading <= 360 ? heading : 0
+              arrival.acceptsGuidance(arrival.generation) else { return }
+        var nextPose = navigationPose
+        guard let point = nextPose.fallbackFix(lat: fix.coordinate.latitude, lng: fix.coordinate.longitude,
+            course: fix.course, speed: fix.speed, accuracy: fix.horizontalAccuracy,
+            timestamp: fix.timestamp, now: Date(), uptime: ProcessInfo.processInfo.systemUptime),
+              MapFeeder.shared.onLocation(lat: point.lat, lng: point.lng, bearing: point.heading, kmh: point.kmh) else { return }
+        navigationPose = nextPose
+        let kmh = point.kmh
         myLat = point.lat
         myLng = point.lng
         speedKmhNow = kmh
@@ -894,7 +884,6 @@ final class NaviBridge: NSObject, ObservableObject {
         tripPosition = (myLat, myLng)
         tripMaxKmh = max(tripMaxKmh, kmh)
         ShareGuide.shared.onLocation(myLat, myLng)
-        MapFeeder.shared.onLocation(lat: myLat, lng: myLng, bearing: lastNaviHeading, kmh: kmh)
         let speedMessage = "#v,\(kmh)"
         if speedMessage != lastSpeedMsg {
             lastSpeedMsg = speedMessage
@@ -951,7 +940,7 @@ final class NaviBridge: NSObject, ObservableObject {
 
     private func resetState() {
         tripMeters = 0; tripMaxKmh = 0; tripStarted = Date(); tripPosition = nil
-        lastSdkPositionAt = 0; lastFallbackFixAt = .distantPast; lastNaviHeading = 0
+        navigationPose = NavigationPosePolicy()
         curDir = ""; curAngle = nil; angleKey = ""; lastRouteKey = ""
         baseDist = 0; speedMps = 0
         shownDir = ""; shownDist = -1; lastSent = ""
@@ -1426,13 +1415,16 @@ final class NaviBridge: NSObject, ObservableObject {
     /// 巡航时的手机定位（WGS-84）→ 小地图位置、车速、测速牌跟踪
     func onCruiseLocation(_ l: CLLocation) {
         if cruising { cruiseIdle.onFix(l) }
-        if l.horizontalAccuracy < 0 || l.horizontalAccuracy > 100 { return }
+        guard l.horizontalAccuracy.isFinite, (0...100).contains(l.horizontalAccuracy),
+              NavigationPosePolicy.validCoordinate(lat: l.coordinate.latitude, lng: l.coordinate.longitude) else { return }
         let g = MapGeo.wgsToGcj(l.coordinate.latitude, l.coordinate.longitude)
+        let kmh = NavigationPosePolicy.speedKmh(metersPerSecond: l.speed)
+        let heading = NavigationPosePolicy.normalizedHeading(l.course)
+            ?? NavigationPosePolicy.normalizedHeading(cruiseHeading) ?? 0
+        guard MapFeeder.shared.onLocation(lat: g.lat, lng: g.lng, bearing: heading, kmh: kmh) else { return }
         myLat = g.lat; myLng = g.lng
-        let kmh = l.speed >= 0 ? Int((l.speed * 3.6).rounded()) : 0
         speedKmhNow = kmh; uiSpeed = kmh
-        if l.course >= 0 { cruiseHeading = l.course }
-        MapFeeder.shared.onLocation(lat: g.lat, lng: g.lng, bearing: cruiseHeading, kmh: kmh)
+        if kmh >= 4 { cruiseHeading = heading }
         let msg = "#v,\(kmh)"
         if msg != lastSpeedMsg { lastSpeedMsg = msg; BleLink.shared.send(msg) }
     }
@@ -1695,30 +1687,31 @@ extension NaviBridge {
     @objc(driveManager:updateNaviLocation:)
     func mnLocation(_ m: AMapNaviDriveManager, location l: AMapNaviLocation?) {
         guard arrival.acceptsGuidance(arrival.generation), let l = l, !cruising else { return }     // 巡航时用手机定位（onCruiseLocation）
-        let kmh = max(0, l.speed)
+        let kmh = min(500, max(0, l.speed))
         speedKmhNow = kmh
         speedMps = emuPaused ? 0 : Double(kmh) / 3.6
         uiSpeed = kmh
-        if let c = l.coordinate {
-            lastSdkPositionAt = ProcessInfo.processInfo.systemUptime
-            if l.heading.isFinite && l.heading >= 0 && l.heading <= 360 { lastNaviHeading = l.heading }
-            myLat = Double(c.latitude); myLng = Double(c.longitude)
-            // Checkpoints retain only future manually chosen stops. Runtime routing
-            // and recording keep their existing data and progression unchanged.
-            if !emulating, recoveryPassedVias < vias.count {
-                let next = vias[recoveryPassedVias]
-                if Self.distM(myLat, myLng, next.lat, next.lng) <= 40 {
-                    recoveryPassedVias += 1
-                    saveSDKRecovery()
-                }
-            }
-            if let p = tripPosition { let d = Self.distM(p.lat,p.lng,myLat,myLng); if d < 300 { tripMeters += d } }
-            tripPosition = (myLat,myLng); tripMaxKmh = max(tripMaxKmh,kmh)
-            ShareGuide.shared.onLocation(myLat, myLng)
-            MapFeeder.shared.onLocation(lat: myLat, lng: myLng, bearing: l.heading, kmh: kmh)
-        }
         let msg = "#v,\(kmh)"
         if msg != lastSpeedMsg { lastSpeedMsg = msg; BleLink.shared.send(msg) }
+        guard let c = l.coordinate else { return }
+        var nextPose = navigationPose
+        guard let point = nextPose.sdkFix(lat: Double(c.latitude), lng: Double(c.longitude),
+            heading: l.heading, kmh: kmh, uptime: ProcessInfo.processInfo.systemUptime),
+              MapFeeder.shared.onLocation(lat: point.lat, lng: point.lng, bearing: point.heading, kmh: point.kmh) else { return }
+        navigationPose = nextPose
+        myLat = point.lat; myLng = point.lng
+        // Checkpoints retain only future manually chosen stops. Runtime routing
+        // and recording keep their existing data and progression unchanged.
+        if !emulating, recoveryPassedVias < vias.count {
+            let next = vias[recoveryPassedVias]
+            if Self.distM(myLat, myLng, next.lat, next.lng) <= 40 {
+                recoveryPassedVias += 1
+                saveSDKRecovery()
+            }
+        }
+        if let p = tripPosition { let d = Self.distM(p.lat,p.lng,myLat,myLng); if d < 300 { tripMeters += d } }
+        tripPosition = (myLat,myLng); tripMaxKmh = max(tripMaxKmh,kmh)
+        ShareGuide.shared.onLocation(myLat, myLng)
     }
 
     // 电子眼：测速牌取按车速提前范围内最近的一个有限速的；前方 1 公里内的都画在小地图上

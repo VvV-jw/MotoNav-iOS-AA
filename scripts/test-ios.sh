@@ -27,6 +27,7 @@ MAP_SOURCES=(
 
 run_swift arrival -O ios/MotoNav/ArrivalPolicy.swift ios/tests/arrival/main.swift
 run_swift location-readiness -O ios/MotoNav/LocationReadiness.swift ios/tests/location-readiness/main.swift
+run_swift navigation-pose -O ios/MotoNav/NavigationPosePolicy.swift ios/MotoNav/MapGeo.swift ios/tests/navigation-pose/main.swift
 run_swift map-readiness -O ios/MotoNav/MapReadiness.swift ios/tests/map-readiness/main.swift
 run_swift navigation-recovery -O ios/MotoNav/NavigationRecovery.swift ios/tests/navigation-recovery/main.swift
 run_swift recalculation-notice -O ios/MotoNav/IndependentRecalculationNotice.swift ios/tests/recalculation-notice/main.swift

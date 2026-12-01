@@ -97,6 +97,64 @@ defer { for directory in directories { try? FileManager.default.removeItem(at: d
 let reference = MapGeo.Frame(refLat: 31, refLng: 121, id: 1)
 let ble = BleLink.shared
 
+// Exercise the real position packet boundary as well as the SDK policy. A new
+// coordinate with unknown course must remain usable without poisoning low speed.
+do {
+    resetBoundaries()
+    Settings.shared.mapOn = false
+    let clock = Clock(), builder = Builder()
+    let feeder = MapFeeder(cache: newCache("pose-validation", clock: clock),
+        now: { clock.date }, buildPacket: builder.build)
+    feeder.onNaviStart()
+    defer { feeder.onNaviEnd() }
+    var policy = NavigationPosePolicy()
+    func sdkPosition(x: Double, heading: Double, uptime: TimeInterval) -> Bool {
+        var next = policy
+        guard let pose = next.sdkFix(lat: reference.lat(0), lng: reference.lng(x),
+            heading: heading, kmh: 36, uptime: uptime),
+              feeder.onLocation(lat: pose.lat, lng: pose.lng, bearing: pose.heading, kmh: pose.kmh) else { return false }
+        policy = next
+        return true
+    }
+    func latestPosition() -> [String] {
+        ble.commands.last(where: { $0.hasPrefix("#p,") })!.split(separator: ",").map(String.init)
+    }
+    check(sdkPosition(x: 0, heading: 90, uptime: 100), "Initial SDK pose reaches the wire")
+    var lastX = Int(latestPosition()[2])!
+    for (index, heading) in [Double.nan, .infinity, -.infinity, -1, 361].enumerated() {
+        check(sdkPosition(x: Double(index + 1) * 10, heading: heading, uptime: 101 + Double(index)),
+              "Unknown SDK heading still transmits the genuinely new coordinate")
+        let position = latestPosition(), x = Int(position[2])!
+        check(position.count == 6 && position[4] == "90" && x > lastX,
+              "The real wire packet has the held legal course and an advancing position")
+        lastX = x
+    }
+    let beforeInvalid = ble.commands.count
+    for heading in [Double.nan, .infinity, -.infinity, -1, 361] {
+        check(!feeder.onLocation(lat: 31, lng: 121, bearing: heading, kmh: 60),
+              "The final boundary rejects an unsanitized caller")
+    }
+    for (lat, lng) in [(Double.nan, 121.0), (31.0, Double.infinity), (91.0, 121.0), (31.0, -181.0)] {
+        check(!feeder.onLocation(lat: lat, lng: lng, bearing: 90, kmh: 60),
+              "Invalid coordinates never enter frame creation or integer packing")
+    }
+    check(ble.commands.count == beforeInvalid, "Rejected fixes cannot send any partial position packet")
+    check(feeder.onLocation(lat: 31, lng: 121, bearing: 180, kmh: 0) && latestPosition()[4] == "90",
+          "Invalid moving courses cannot poison the direction held at low speed")
+    var stoppedPolicy = policy
+    let stopped = stoppedPolicy.sdkFix(lat: 31, lng: 121, heading: 180, kmh: 0, uptime: 107)!
+    check(feeder.onLocation(lat: stopped.lat, lng: stopped.lng, bearing: stopped.heading, kmh: stopped.kmh) &&
+          latestPosition()[4] == "90", "A stopped SDK course does not rotate the actual packet")
+    let resumed = stoppedPolicy.sdkFix(lat: 31, lng: reference.lng(70), heading: .nan, kmh: 36, uptime: 108)!
+    check(feeder.onLocation(lat: resumed.lat, lng: resumed.lng, bearing: resumed.heading, kmh: resumed.kmh) &&
+          latestPosition()[4] == "90", "Resuming with unknown SDK course retains the last moving direction")
+    check(feeder.onLocation(lat: 31, lng: 121, bearing: 360, kmh: 60) && latestPosition()[4] == "0",
+          "360 degrees is canonical north on the wire")
+    check(feeder.onLocation(lat: 31, lng: 121, bearing: 359.8, kmh: Int.max) &&
+          latestPosition()[4] == "0" && latestPosition()[5] == "500",
+          "Rounding at north and excessive speed cannot produce an invalid protocol value")
+}
+
 // Use the real controller for every theme, including the previously map-free
 // radar. Background state must not force vector data back through an SDK capture.
 for style in (0...14).filter({ $0 != MapStylePolicy.satellite }) {
@@ -259,6 +317,9 @@ do {
     locate(feeder, frame: reference, x: 0)
     waitFor("stale pose failure") { feeder.readiness.phase == .retrying }
     clock.advance(16)
+    check(!feeder.onLocation(lat: .nan, lng: 121, bearing: 90, kmh: 60) &&
+          !feeder.onLocation(lat: 31, lng: 121, bearing: .nan, kmh: 60),
+          "Invalid callbacks do not make the retained map pose fresh again")
     feeder.retryPendingTransfers()
     drain()
     check(builder.requests.count == 1 && ble.maps.isEmpty, "A pose older than 15 seconds cannot start a heartbeat download")

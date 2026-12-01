@@ -6,6 +6,7 @@ mkdir -p "$BUILD/bin" "$BUILD/module-cache" "$BUILD/tmp"
 export TMPDIR="$BUILD/tmp/"
 swiftc -O -module-cache-path "$BUILD/module-cache" \
   "$ROOT/ios/MotoNav/MapFeeder.swift" \
+  "$ROOT/ios/MotoNav/NavigationPosePolicy.swift" \
   "$ROOT/ios/MotoNav/MapFailurePolicy.swift" "$ROOT/ios/MotoNav/RawMapCache.swift" \
   "$ROOT/ios/MotoNav/GtaServiceGate.swift" "$ROOT/ios/MotoNav/MapGeo.swift" \
   "$ROOT/ios/MotoNav/RasterProcessing.swift" "$ROOT/ios/MotoNav/RouteMapPlan.swift" \

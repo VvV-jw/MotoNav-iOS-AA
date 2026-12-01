@@ -666,9 +666,22 @@ final class MapFeeder: ObservableObject {
         pendingPreparedNode = nil
         preparedMapReady(pending.node, identity: pending.identity)
     }
-    func onLocation(lat: Double, lng: Double, bearing: Double, kmh: Int) {
+    @discardableResult func onLocation(lat: Double, lng: Double, bearing: Double, kmh: Int) -> Bool {
+        guard NavigationPosePolicy.validCoordinate(lat: lat, lng: lng),
+              let bearing = NavigationPosePolicy.normalizedHeading(bearing) else { return false }
         let f = ensureFrame(lat: lat, lng: lng), x = f.x(lng), y = f.y(lat)
-        pose = (x, y, bearing, kmh)
+        guard let wireX = NavigationPosePolicy.wireCoordinate(x),
+              let wireY = NavigationPosePolicy.wireCoordinate(y) else { return false }
+        let kmh = min(500, max(0, kmh))
+        var hdg = bearing
+        if kmh >= 4 {
+            lastBearing = bearing
+        } else if let previous = lastBearing.flatMap(NavigationPosePolicy.normalizedHeading) {
+            hdg = previous
+        } else {
+            lastBearing = nil
+        }
+        pose = (x, y, hdg, kmh)
         poseAt = now()
         publishReadiness()
         if enabled, Settings.shared.mapSource == Self.SRC_AMAP, now().timeIntervalSince(lastCoverageTrace) >= 2 {
@@ -677,9 +690,7 @@ final class MapFeeder: ObservableObject {
                 "sentCovered": haveChunk && MapCoveragePolicy.covers(x: x, y: y, cx: chunkCx, cy: chunkCy, kmh: max(120, kmh), half: mapHalf),
                 "confirmedCovered": confirmedCenter.map { MapCoveragePolicy.covers(x: x, y: y, cx: $0.x, cy: $0.y, kmh: max(120, kmh), half: mapHalf) } ?? false])
         }
-        var hdg = bearing
-        if kmh >= 4 || lastBearing == nil { if kmh >= 4 { lastBearing = bearing } } else { hdg = lastBearing! }
-        let positionPacket = "#p,\(f.id),\(Int((x * 10).rounded())),\(Int((y * 10).rounded())),\(Int(hdg.rounded())),\(kmh)"
+        let positionPacket = "#p,\(f.id),\(wireX),\(wireY),\(Int(hdg.rounded()) % 360),\(kmh)"
         if trackSession {
             BleLink.shared.sendOnce(positionPacket)
             if !trackDisplayStarted {
@@ -691,6 +702,7 @@ final class MapFeeder: ObservableObject {
         }
         if ghostCoords != nil && ghostBytes == nil { encodeGhost() }
         updateCurrentMap()
+        return true
     }
     private func updateCurrentMap(force: Bool = false) {
         guard let f = frame, let p = pose else { return }
