@@ -4,7 +4,7 @@ Reuses actual screenshots only; never draws a replacement UI or fabricates a
 passed test. A changed compiled source or failed UI interaction rejects reuse.
 """
 from pathlib import Path
-import argparse,hashlib,json,shutil,struct
+import argparse,hashlib,json,shutil,struct,subprocess
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--capture-root',type=Path,required=True)
 parser.add_argument('--output',type=Path,required=True)
@@ -36,6 +36,8 @@ for scene,record in sorted(unique.items()):
     w,h=struct.unpack('>II',data[16:24]);assert w>=1000 and h>w
     images.append({'scene':scene,'file':p.name,'width':w,'height':h,'bytes':len(data),'sha256':record['sha256'],'syntheticInputs':True,'mode':'night' if 'night' in scene else 'day'})
 manifest.update({'scenes':images,'captureReadiness':'capture-readiness.json','uiInteractionTests':{'suite':'AppPagesUITests','tests':25,'passed':25,'failed':0,'skipped':0,'summary':'ui-tests-summary.json','scope':'Actual production SwiftUI controls with explicit service adapters'},'validationRepair':'Reused actual unchanged-source captures and deduplicated requested pages. No screenshot pixels or UI results modified.'})
+manifest['reusedCaptureCommit']=manifest.get('reusedCaptureCommit',manifest['sourceCommit'])
+manifest['sourceCommit']=subprocess.check_output(['git','rev-parse','HEAD'],cwd=repo,text=True).strip()
 args.output.mkdir(parents=True,exist_ok=True)
 for p in source.iterdir():
     if p.is_file() and p.suffix in {'.png','.json','.txt'} and p.name!='manifest.json':

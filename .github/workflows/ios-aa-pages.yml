@@ -50,7 +50,7 @@ jobs:
           import json,os,subprocess
           run=os.environ['CAPTURE_RUN'];assert run.isdigit() and int(run)>0
           value=json.loads(subprocess.check_output(['gh','api',f'repos/{os.environ["GITHUB_REPOSITORY"]}/actions/runs/{run}/artifacts']))
-          matches=[a for a in value['artifacts'] if a['name'].startswith('motonav-ios-aa-app-pages-only-') and not a['expired']]
+          matches=[a for a in value['artifacts'] if a['name'].startswith('motonav-ios-aa-app-pages-delivery-') and not a['expired']]
           assert len(matches)==1
           with open(os.environ['GITHUB_OUTPUT'],'a') as out:out.write('name='+matches[0]['name']+'\n')
           PY

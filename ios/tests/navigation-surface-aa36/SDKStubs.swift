@@ -1,5 +1,10 @@
 import Foundation
 
+// This suite checks ownership; native UI tests cover the real view geometry.
+struct CGRect {
+    static let zero = CGRect()
+}
+
 protocol AMapNaviDriveViewDelegate: AnyObject {}
 enum AMapNaviViewMapModeType { case day, night }
 
