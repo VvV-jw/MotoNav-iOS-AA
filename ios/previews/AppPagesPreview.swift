@@ -230,7 +230,10 @@ final class PreviewFrameReadiness: NSObject {
         guard frames >= 3 else { return }
         link.invalidate(); display = nil
         guard let root = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first,
-              let data = try? JSONSerialization.data(withJSONObject: ["scene":scene,"displayFrames":frames]) else { return }
+              let data = try? JSONSerialization.data(withJSONObject: [
+                "scene":scene, "displayFrames":frames,
+                "processID":ProcessInfo.processInfo.processIdentifier
+              ]) else { return }
         try? data.write(to: root.appendingPathComponent("preview-frame-ready.json"), options: .atomic)
     }
 }
