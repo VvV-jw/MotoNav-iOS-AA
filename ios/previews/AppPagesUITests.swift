@@ -97,10 +97,10 @@ final class AppPagesUITests: XCTestCase {
         XCTAssertTrue(app.buttons["回到导航"].isHittable)
         XCTAssertTrue(app.buttons["navigation.resumeVoice"].exists)
     }
-    private func launch(_ scene: String) -> XCUIApplication {
+    private func launch(_ scene: String, extraArguments: [String] = []) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = [scene]
+        app.launchArguments = [scene] + extraArguments
         app.launch()
         if scene.hasPrefix("page-vias-editor") {
             XCTAssertTrue(app.buttons["vias.apply"].waitForExistence(timeout: 10))
@@ -326,12 +326,20 @@ final class AppPagesUITests: XCTestCase {
     }
 
     func testReturnToDriveNavigationDoesNotStartOrStopTrip() {
-        let app = launch("page-home-active-muted")
+        var app = launch("page-home-active-muted")
         for _ in 0..<2 {
             app.buttons["回到导航"].tap()
             if app.buttons["navigation.more"].exists { app.buttons["navigation.more"].tap() }
             let home = app.buttons["navigation.home"]
             XCTAssertTrue(home.waitForExistence(timeout: 5))
+            let surface = app.descendants(matching: .any)
+                .matching(identifier: "preview-sdk-drive-surface").firstMatch
+            XCTAssertTrue(surface.waitForExistence(timeout: 5))
+            XCTAssertEqual(surface.value as? String, "实例 1 · 注册 1 · 移除 0",
+                           "Returning to the same trip reuses its registered SDK view")
+            XCTAssertGreaterThan(surface.frame.width, app.frame.width * 0.8)
+            XCTAssertGreaterThan(surface.frame.height, app.frame.height * 0.6,
+                                 "The retained UIKit view must be mounted and fill its new container")
             home.tap()
             XCTAssertTrue(app.staticTexts["导航中"].waitForExistence(timeout: 5))
             XCTAssertTrue(app.buttons["navigation.resumeVoice"].exists)
@@ -347,6 +355,31 @@ final class AppPagesUITests: XCTestCase {
         XCTAssertEqual(app.staticTexts["map.current.refresh.message"].label, "测试路网刷新请求：1")
         XCTAssertTrue(app.staticTexts["导航中"].exists)
         XCTAssertEqual(app.staticTexts["preview-navigation-counts"].label, "测试导航调用：开始 0 · 停止 0")
+
+        app = launch("page-planner-drive-top", extraArguments: ["start-failure-retry"])
+        let start = app.buttons["navigation.start"]
+        XCTAssertTrue(start.waitForExistence(timeout: 5) && start.isEnabled)
+        XCTAssertTrue(app.buttons["home.route.1"].exists)
+        start.tap()
+        let failure = app.descendants(matching: .any)
+            .matching(identifier: "navigation.start.failure").firstMatch
+        XCTAssertTrue(failure.waitForExistence(timeout: 3))
+        XCTAssertTrue(failure.label.contains("定位尚未更新"))
+        XCTAssertFalse(start.isEnabled)
+        XCTAssertFalse(app.buttons["home.route.1"].exists,
+                       "Retained route cards cannot obscure the rejected start")
+        let retry = app.buttons["home.plan"]
+        XCTAssertTrue(retry.isHittable)
+        recordScreen("navigation-start-rejected-retry-visible", app: app)
+        retry.tap()
+        XCTAssertTrue(start.isEnabled)
+        XCTAssertFalse(failure.exists)
+        start.tap()
+        let home = app.buttons["navigation.home"]
+        XCTAssertTrue(home.waitForExistence(timeout: 5))
+        home.tap()
+        XCTAssertTrue(app.buttons["回到导航"].waitForExistence(timeout: 5))
+        XCTAssertFalse(start.isEnabled, "An active trip cannot be started a second time")
     }
 
     func testIndependentNavigationRestoresVoiceWithoutStopping() {

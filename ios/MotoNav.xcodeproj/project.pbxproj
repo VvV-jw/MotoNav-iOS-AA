@@ -53,6 +53,7 @@
 		7D8A1BBC40E1FB08C2AD4F99 /* MotoNavApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3BED76761292DB24DAE9E681 /* MotoNavApp.swift */; };
 		81119A4FFC8F26DB7B91A4E3 /* LyricsTimeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = 81CC79C3CE39CD25B49AA08D /* LyricsTimeline.swift */; };
 		85BAD995920011487F9F6FE0 /* NaviScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE7AAFBACF833389CA4D8ABF /* NaviScreen.swift */; };
+		A36C00000000000000000001 /* SDKDrivingSurface.swift in Sources */ = {isa = PBXBuildFile; fileRef = C36C00000000000000000001 /* SDKDrivingSurface.swift */; };
 		89D55146FF2C3FA8C7C816CF /* QWeatherForecast.swift in Sources */ = {isa = PBXBuildFile; fileRef = 211D5AFE2827C16BD84BE315 /* QWeatherForecast.swift */; };
 		93F93CE5B2CC43A69DF729E9 /* RouteOfflineMaps.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1D98E37A20EBA144DF72115 /* RouteOfflineMaps.swift */; };
 		A36EBAC953FBBE2653758C38 /* LyricsDisplaySync.swift in Sources */ = {isa = PBXBuildFile; fileRef = DDA756375F325C135F891386 /* LyricsDisplaySync.swift */; };
@@ -177,6 +178,7 @@
 		99CFF68B635D8A95A2698DD4 /* RouteMapPlan.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RouteMapPlan.swift; sourceTree = "<group>"; };
 		A40A9BADB71E11A51F582DB7 /* TextImage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TextImage.swift; sourceTree = "<group>"; };
 		AE7AAFBACF833389CA4D8ABF /* NaviScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NaviScreen.swift; sourceTree = "<group>"; };
+		C36C00000000000000000001 /* SDKDrivingSurface.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SDKDrivingSurface.swift; sourceTree = "<group>"; };
 		AE83DF5965FF431C442A62DE /* MapGeo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MapGeo.swift; sourceTree = "<group>"; };
 		AE986FABCE46D794A926A66C /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		AFA95E37764E4683EFF26E57 /* Weather.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Weather.swift; sourceTree = "<group>"; };
@@ -352,6 +354,7 @@
 				AFA95E37764E4683EFF26E57 /* Weather.swift */,
 				3BED76761292DB24DAE9E681 /* MotoNavApp.swift */,
 				AE7AAFBACF833389CA4D8ABF /* NaviScreen.swift */,
+				C36C00000000000000000001 /* SDKDrivingSurface.swift */,
 				897E512FD4DCDA4C4D4FBDB4 /* ContentView.swift */,
 				DE44A165E6289D60C1AAA464 /* KeySetupView.swift */,
 				2EE462D653E9ED026BF21072 /* RotationDial.swift */,
@@ -612,6 +615,7 @@
 				B2101005A64EDC38F1C64324 /* Weather.swift in Sources */,
 				7D8A1BBC40E1FB08C2AD4F99 /* MotoNavApp.swift in Sources */,
 				85BAD995920011487F9F6FE0 /* NaviScreen.swift in Sources */,
+				A36C00000000000000000001 /* SDKDrivingSurface.swift in Sources */,
 				AE251B726FE056E18C8D9EEB /* ContentView.swift in Sources */,
 				2C0E2324BEFFCA8D7C459401 /* KeySetupView.swift in Sources */,
 				368AB74EB99CA2BEB7ACF4A1 /* RotationDial.swift in Sources */,
@@ -654,7 +658,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 35;
+				CURRENT_PROJECT_VERSION = 36;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = arm64;
@@ -665,7 +669,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.15.35;
+				MARKETING_VERSION = 0.15.36;
 				PRODUCT_BUNDLE_IDENTIFIER = com.example.motonav;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -739,7 +743,7 @@
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 35;
+				CURRENT_PROJECT_VERSION = 36;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = MotoNavShare/Info.plist;
@@ -749,7 +753,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 0.15.35;
+				MARKETING_VERSION = 0.15.36;
 				PRODUCT_BUNDLE_IDENTIFIER = com.example.motonav.share;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
@@ -764,7 +768,7 @@
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 35;
+				CURRENT_PROJECT_VERSION = 36;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = MotoNavShare/Info.plist;
@@ -774,7 +778,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 0.15.35;
+				MARKETING_VERSION = 0.15.36;
 				PRODUCT_BUNDLE_IDENTIFIER = com.example.motonav.share;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
@@ -791,7 +795,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 35;
+				CURRENT_PROJECT_VERSION = 36;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = arm64;
@@ -802,7 +806,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.15.35;
+				MARKETING_VERSION = 0.15.36;
 				PRODUCT_BUNDLE_IDENTIFIER = com.example.motonav;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;

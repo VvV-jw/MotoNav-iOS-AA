@@ -81,6 +81,21 @@ final class NaviSessionCallbacks: NSObject {
         deliver { bridge in bridge.mnGps(m, strength: strength) }
     }
 
+    @objc(driveManager:updateNaviMode:)
+    func mnModeUpdate(_ m: AMapNaviDriveManager, mode: Int) {
+        deliver { bridge in bridge.recordSDKMode(m, reported: mode, reason: 0) }
+    }
+
+    @objc(driveManager:didStartNavi:)
+    func mnDidStart(_ m: AMapNaviDriveManager, mode: Int) {
+        deliver { bridge in bridge.recordSDKMode(m, reported: mode, reason: 1) }
+    }
+
+    @objc(driveManager:didStopNavi:)
+    func mnDidStop(_ m: AMapNaviDriveManager, stopped: Bool) {
+        deliver { bridge in bridge.recordSDKMode(m, reported: m.naviMode.rawValue, reason: 2) }
+    }
+
     @objc(driveManager:onSuggestChangeMainNaviRoute:)
     func mnSuggest(_ m: AMapNaviDriveManager, info s: AMapNaviSuggestChangeMainNaviRouteInfo?) {
         deliver { bridge in bridge.mnSuggest(m, info: s) }
@@ -99,9 +114,14 @@ final class NaviSessionCallbacks: NSObject {
     @objc(driveManager:updateNaviLocation:)
     func mnLocation(_ m: AMapNaviDriveManager, location l: AMapNaviLocation?) {
         let received = ProcessInfo.processInfo.systemUptime
+        let age: Double?
+        if let timestamp = l?.timestamp { age = Date().timeIntervalSince(timestamp) * 1000 }
+        else { age = nil }
         deliver { bridge in
-            MapPipelineTrace.event("pose-callback", [
-                "queueWaitMs": max(0, ProcessInfo.processInfo.systemUptime - received) * 1000])
+            var fields: [String: Any] = [
+                "queueWaitMs": max(0, ProcessInfo.processInfo.systemUptime - received) * 1000]
+            if let age = age { fields["fixAgeMs"] = age }
+            MapPipelineTrace.event("pose-callback", fields)
             bridge.mnLocation(m, location: l)
         }
     }

@@ -1,5 +1,6 @@
 import SwiftUI
 import ObjectiveC
+import UIKit
 
 /// 版本：跟随 App 版本（见 Config.swift）
 ///
@@ -42,27 +43,47 @@ final class DriveViewController: NSObject, ObservableObject {
 struct AMapDriveViewRep: UIViewRepresentable {
     let controller: DriveViewController
     let night: Bool
+    let surface: SDKDrivingSurface
+    let owner: UInt64?
 
-    func makeUIView(context: Context) -> AMapNaviDriveView {
-        let v = AMapNaviDriveView(frame: .zero)
-        v.delegate = controller.asDelegate
-        v.mapViewModeType = night ? .night : .day
-        // Keep SDK artwork and route styling; availability still depends on the
-        // provider's entitlement and live junction coverage.
-        v.showTrafficLights = true
-        v.showTrafficLightView = true
-        controller.view = v
-        AMapNaviDriveManager.sharedInstance().addDataRepresentative(v)
-        return v
+    final class Coordinator {
+        let surface: SDKDrivingSurface
+        let owner: UInt64?
+        let presentation = UUID()
+        weak var view: AMapNaviDriveView?
+        init(surface: SDKDrivingSurface, owner: UInt64?) {
+            self.surface = surface
+            self.owner = owner
+        }
     }
 
-    func updateUIView(_ v: AMapNaviDriveView, context: Context) {
+    func makeCoordinator() -> Coordinator { Coordinator(surface: surface, owner: owner) }
+
+    func makeUIView(context: Context) -> UIView {
+        let container = UIView(frame: .zero)
+        let lease = context.coordinator
+        if let v = surface.present(owner: lease.owner, currentOwner: NaviBridge.shared.navigationOwner,
+            presentation: lease.presentation, manager: AMapNaviDriveManager.sharedInstance(),
+            delegate: controller.asDelegate, night: night) {
+            v.frame = container.bounds
+            v.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            container.addSubview(v)
+            lease.view = v
+            controller.view = v
+        }
+        return container
+    }
+
+    func updateUIView(_ container: UIView, context: Context) {
+        guard let v = context.coordinator.view else { return }
         let mode: AMapNaviViewMapModeType = night ? .night : .day
         if v.mapViewModeType != mode { v.mapViewModeType = mode }
     }
 
-    static func dismantleUIView(_ uiView: AMapNaviDriveView, coordinator: ()) {
-        AMapNaviDriveManager.sharedInstance().removeDataRepresentative(uiView)
+    static func dismantleUIView(_ container: UIView, coordinator: Coordinator) {
+        guard let view = coordinator.view else { return }
+        coordinator.surface.detach(view, owner: coordinator.owner, presentation: coordinator.presentation)
+        if view.superview === container { view.removeFromSuperview() }
     }
 }
 
@@ -80,7 +101,10 @@ struct NaviScreen: View {
 
     private var navigationSurface: some View {
         ZStack(alignment: .bottom) {
-            AMapDriveViewRep(controller: drive, night: settings.paletteNight).ignoresSafeArea()
+            AMapDriveViewRep(controller: drive, night: settings.paletteNight,
+                surface: navi.drivingSurface, owner: navi.navigationOwner)
+                .id(navi.navigationOwner)
+                .ignoresSafeArea()
             bottomGuidance
             if navi.showArrived { arrivedCard }
         }
@@ -117,6 +141,13 @@ struct NaviScreen: View {
         if !navi.showArrived {
             if navi.travelMode == .motorcycle && !navi.emulating {
                 MotorcycleRestrictionBanner()
+            }
+            if navi.simulationInterrupted {
+                Label("模拟已中断，重新模拟将从起点开始", systemImage: "exclamationmark.circle")
+                    .font(.caption).foregroundColor(AppPalette.warning)
+                    .padding(.horizontal, 12).padding(.vertical, 8)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+                    .accessibilityIdentifier("navigation.simulate.interrupted")
             }
             laneStatusBanner
             trafficLightBanner
@@ -216,9 +247,15 @@ struct NaviScreen: View {
                 if settings.voiceMuted { Speech.shared.stopNow() }
             }
             if navi.emulating {
-                tool(navi.emuPaused ? "play.fill" : "pause.fill",
-                     navi.emuPaused ? "继续模拟" : "暂停模拟", identifier: "navigation.simulate.pause") {
-                    navi.toggleEmuPause()
+                if navi.simulationInterrupted {
+                    tool("arrow.counterclockwise", "从起点重新模拟", identifier: "navigation.simulate.restart") {
+                        navi.restartSimulation(ifOwner: navi.navigationOwner)
+                    }
+                } else {
+                    tool(navi.emuPaused ? "play.fill" : "pause.fill",
+                         navi.emuPaused ? "继续模拟" : "暂停模拟", identifier: "navigation.simulate.pause") {
+                        navi.toggleEmuPause()
+                    }
                 }
                 tool("speedometer", "\(navi.emuSpeed) km/h", identifier: "navigation.simulate.speed") {
                     navi.cycleEmuSpeed()

@@ -103,6 +103,7 @@ final class PipelineDiagnostics: @unchecked Sendable {
         "view-coverage": "phone", "movement-cancel": "phone",
         "style-change": "phone", "pose-callback": "phone", "pose-accepted": "phone",
         "pose-issued": "ble", "pose-source": "phone",
+        "sdk-mode": "phone",
         "packet-outside-view": "phone", "base-kept-inflight": "phone",
         "map-staged": "phone", "cache-map-selected": "phone", "roof-deferred": "phone",
         "map-manual-refresh": "phone", "map-obsolete-replaced": "phone",
@@ -125,7 +126,7 @@ final class PipelineDiagnostics: @unchecked Sendable {
         "baseLayerMs", "roadsMs", "routeMs", "markersMs", "vignetteMs", "symbolsMs",
         "ringMs", "speedMs", "lanesMs", "badgeMs", "hintsMs",
         "job", "size", "seconds", "components", "pixels", "captureMs", "buildingMs", "rate", "probe",
-        "availableBlocks", "totalBlocks", "coverageState", "coverageChecks", "gapMs", "previousTheme"
+        "availableBlocks", "totalBlocks", "coverageState", "coverageChecks", "gapMs", "previousTheme", "expectedMode", "fixAgeMs"
     ]
     private static let boolFields: Set<String> = [
         "ready", "buildings", "baseReady", "needsCoverage", "nextBlock", "response", "automatic",

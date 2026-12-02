@@ -150,4 +150,21 @@ check(Array(bridge.calls.suffix(5)) == ["mnLaneShow", "mnLaneNavi:active", "mnLa
 fresh.mnArrived(manager)
 check(bridge.terminalCount == 2, "new trip can complete normally")
 check(!fresh.mnSoundPlaying(manager), "closed delegate does not revive speech")
+let modeToken = bridge.arrival.begin(simulation: true)
+let modes = NaviSessionCallbacks(bridge: bridge, token: modeToken)
+check(modes.responds(to: NSSelectorFromString("driveManager:updateNaviMode:")) &&
+      modes.responds(to: NSSelectorFromString("driveManager:didStartNavi:")) &&
+      modes.responds(to: NSSelectorFromString("driveManager:didStopNavi:")),
+      "Official SDK mode/start/stop selectors are exposed")
+modes.mnModeUpdate(manager, mode: 2)
+modes.mnDidStart(manager, mode: 2)
+manager.naviMode = .none
+modes.mnDidStop(manager, stopped: true)
+check(Array(bridge.calls.suffix(3)) == ["sdk-mode:2:0", "sdk-mode:2:1", "sdk-mode:0:2"],
+      "Current SDK lifecycle callbacks retain their actual reported mode")
+bridge.arrival.begin(simulation: true)
+let modeCount = bridge.calls.count
+modes.mnModeUpdate(manager, mode: 1)
+modes.mnDidStop(manager, stopped: true)
+check(bridge.calls.count == modeCount, "An old session's mode callback cannot interrupt a new simulation")
 print("Arrival callback relay: \(checks) checks passed")

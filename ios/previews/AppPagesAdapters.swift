@@ -98,6 +98,7 @@ final class CallStateMonitor: ObservableObject {
 }
 
 final class NaviBridge: ObservableObject {
+    let drivingSurface = SDKDrivingSurface()
     static let shared = NaviBridge()
     struct RouteOption: Identifiable {
         let id: Int; let label: String; let timeS: Int; let length: Int; let lights: Int; let toll: Int
@@ -127,12 +128,17 @@ final class NaviBridge: ObservableObject {
     @Published var showArrived = false
     @Published var emulating = false
     @Published var emuPaused = false
+    @Published var simulationInterrupted = false
     @Published var emuSpeed = 60
     @Published var editingVias = false
     @Published var startCount = 0
     @Published var stopCount = 0
     @Published var planCount = 0
     @Published var vias: [MotorPoint] = []
+    var canStartNavigation: Bool {
+        routeReady && selectedRouteID >= 0 && !editingVias && !calculating && !recoveryBusy &&
+            !navigating && !cruising && !RoutePlanningGeneration.shared.isBusy && !WebMotorSession.shared.running
+    }
     private let viaDraftLease = RouteDraftLease()
     private var owner: UInt64 = 1
     var shareRoute: AmapShare.Route?, shareMatch = ""
@@ -174,10 +180,26 @@ final class NaviBridge: ObservableObject {
         planCount += 1
         travelMode = mode
     }
-    func replan() {}; func replanForPreferenceChange() {}; func select(routeID: Int) { selectedRouteID = routeID }
+    func replan() {
+        if ProcessInfo.processInfo.arguments.contains("start-failure-retry") {
+            planCount += 1
+            planFailed = false; routeReady = true; selectedRouteID = 1
+            routeOptions = [.init(id: 1, label: "推荐", timeS: 900, length: 6800, lights: 10, toll: 0)]
+        }
+    }
+    func replanForPreferenceChange() {}; func select(routeID: Int) { selectedRouteID = routeID }
     func applyVehicleAndReplan() -> Bool { travelMode == .motorcycle }
-    func start(emulate: Bool) { startCount += 1; owner &+= 1; navigating = true }
-    func stop() { stopCount += 1; navigating = false }
+    func start(emulate: Bool) {
+        guard canStartNavigation else { return }
+        startCount += 1
+        if ProcessInfo.processInfo.arguments.contains("start-failure-retry"), startCount == 1 {
+            routeReady = false; planFailed = true
+            info = "定位尚未更新：请等待新的手机定位，再重新规划"
+            return // Retained old cards also must not obscure the failure.
+        }
+        owner &+= 1; navigating = true
+    }
+    func stop() { stopCount += 1; drivingSurface.reset(); navigating = false }
     @discardableResult func stop(ifOwner expected: UInt64?) -> Bool {
         guard JourneyConfirmation.matches(expected, current: navigationOwner, active: navigating) else { return false }
         stop(); return true
@@ -185,6 +207,12 @@ final class NaviBridge: ObservableObject {
     func stopCruise() { cruising = false }; func startCruise() -> String? { "测试场景不启动巡航" }
     func rebuildManager() {}; func acceptSuggest() {}; func clearSuggest() {}
     func toggleEmuPause() { emuPaused.toggle() }; func cycleEmuSpeed() { emuSpeed = 100 }
+    @discardableResult func restartSimulation(ifOwner expected: UInt64?) -> Bool {
+        guard JourneyConfirmation.matches(expected, current: navigationOwner, active: navigating),
+              emulating, simulationInterrupted else { return false }
+        simulationInterrupted = false; emuPaused = false
+        return true
+    }
     static func distM(_ a: Double, _ b: Double, _ c: Double, _ d: Double) -> Double { hypot(c-a, d-b)*111_000 }
     static func distText(_ value: Int) -> String { value >= 1000 ? String(format: "%.1f 公里", Double(value)/1000) : "\(value) 米" }
     static func durText(_ value: Int) -> String { "\(max(1, value/60)) 分钟" }
@@ -278,14 +306,28 @@ struct SDKBoundaryView: View {
 @objc enum AMapNaviViewMapModeType: Int { case night, day }
 @objc protocol AMapNaviDriveViewDelegate: NSObjectProtocol {}
 class AMapNaviDriveView: UIView {
+    private static var created = 0
+    private let instance: Int
     weak var delegate: AMapNaviDriveViewDelegate?
     var showMode = AMapNaviViewShowMode.overview
     var mapShowTraffic = true
     var showTrafficLights = true
     var showTrafficLightView = true
     var mapViewModeType = AMapNaviViewMapModeType.day
+    override var accessibilityValue: String? {
+        get {
+            let manager = AMapNaviDriveManager.sharedInstance()
+            return "实例 \(instance) · 注册 \(manager.registrations) · 移除 \(manager.removals)"
+        }
+        set {}
+    }
     override init(frame: CGRect) {
+        Self.created += 1
+        instance = Self.created
         super.init(frame: frame); backgroundColor = UIColor(white: 0.12, alpha: 1)
+        isAccessibilityElement = true
+        accessibilityIdentifier = "preview-sdk-drive-surface"
+        accessibilityLabel = "测试 SDK 导航表面"
         let label = UILabel(); label.text = "高德导航 SDK 边界未加载\n\n下方为正式导航控制组件\n不代表真实导航画面"; label.numberOfLines = 0; label.textAlignment = .center; label.textColor = .gray
         addSubview(label); label.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([label.centerXAnchor.constraint(equalTo: centerXAnchor), label.centerYAnchor.constraint(equalTo: centerYAnchor), label.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, constant: -40)])
@@ -294,8 +336,11 @@ class AMapNaviDriveView: UIView {
 }
 final class AMapNaviDriveManager {
     static let shared = AMapNaviDriveManager()
+    private(set) var registrations = 0
+    private(set) var removals = 0
     static func sharedInstance() -> AMapNaviDriveManager { shared }
-    func addDataRepresentative(_ view: AMapNaviDriveView) {}; func removeDataRepresentative(_ view: AMapNaviDriveView) {}
+    func addDataRepresentative(_ view: AMapNaviDriveView) { registrations += 1 }
+    func removeDataRepresentative(_ view: AMapNaviDriveView) { removals += 1 }
 }
 
 final class MapFeeder: ObservableObject {

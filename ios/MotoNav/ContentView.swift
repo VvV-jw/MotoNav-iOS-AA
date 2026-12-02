@@ -604,14 +604,6 @@ struct ContentView: View {
                     Text("按高德分享的\(sr.kind)路线走（原路线 \(NaviBridge.distText(Int(sr.total)))）").font(.caption).foregroundColor(AppPalette.warning)
                     if !navi.shareMatch.isEmpty { Text(navi.shareMatch).font(.caption).foregroundColor(ContentView.sub) }
                 }
-                if navi.planFailed && !navi.calculating {
-                    Button {
-                        guard !navigationBlockedByCruise() else { return }
-                        navi.replan()
-                    } label: {
-                        Label("重新规划", systemImage: "arrow.clockwise").font(.subheadline.bold()).foregroundColor(AppPalette.accent)
-                    }
-                }
                 HStack {
                     Button { pasteShare() } label: {
                         Label(shareBusy ? "正在导入" : "导入高德路线", systemImage: "doc.on.clipboard")
@@ -632,6 +624,21 @@ struct ContentView: View {
             if navi.calculating {
                 HStack(spacing: 10) { ProgressView(); Text("正在规划路线").font(.subheadline) }
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 10)
+            } else if navi.planFailed {
+                VStack(alignment: .leading, spacing: 8) {
+                    Label(navi.info, systemImage: "exclamationmark.circle")
+                        .font(.caption).foregroundStyle(AppPalette.warning)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("navigation.start.failure")
+                    Button {
+                        guard !navigationBlockedByCruise(), !routeSwitchBlocked else { return }
+                        homeLocation.start()
+                        navi.replan()
+                    } label: {
+                        Label("重新规划", systemImage: "arrow.clockwise").font(.subheadline.weight(.semibold))
+                            .frame(minHeight: 44)
+                    }.accessibilityIdentifier("home.plan")
+                }.frame(maxWidth: .infinity, alignment: .leading)
             } else if !navi.routeOptions.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 10) {
@@ -647,16 +654,6 @@ struct ContentView: View {
                         }
                     }.padding(.vertical, 2)
                 }
-            } else if navi.planFailed {
-                VStack(alignment: .leading, spacing: 8) {
-                    Label(navi.info, systemImage: "exclamationmark.circle").font(.caption).foregroundStyle(AppPalette.warning)
-                    Button {
-                        guard !navigationBlockedByCruise(), !routeSwitchBlocked else { return }
-                        navi.replan()
-                    } label: {
-                        Label("重新规划", systemImage: "arrow.clockwise").font(.subheadline.weight(.semibold))
-                    }.accessibilityIdentifier("home.plan")
-                }.frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 Button {
                     if let point = dest { choose(point) }
@@ -672,11 +669,11 @@ struct ContentView: View {
     private var navigationActions: some View {
         HStack(spacing: 10) {
             PillButton(title: "模拟", color: AppPalette.raised, secondary: true,
-                       enabled: navi.cruising || (navi.routeReady && !navi.editingVias)) {
+                       enabled: navi.cruising || navi.canStartNavigation) {
                 startNavigation(emulate: true)
             }.frame(maxWidth: 90).accessibilityIdentifier("navigation.simulate")
             PillButton(title: "开始导航", color: AppPalette.action,
-                       enabled: navi.cruising || (navi.routeReady && !navi.editingVias)) {
+                       enabled: navi.cruising || navi.canStartNavigation) {
                 startNavigation(emulate: false)
             }.accessibilityIdentifier("navigation.start")
         }

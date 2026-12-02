@@ -48,6 +48,8 @@ final class NaviBridge: NSObject, ObservableObject {
     // iOS v0.6 模拟导航：暂停 / 继续、车速 40 → 60 → 100 → 150 循环
     @Published private(set) var emulating = false
     @Published private(set) var emuPaused = false
+    @Published private(set) var simulationInterrupted = false
+    private var sdkModeSample: (reported: Int, expected: Int)?
     @Published private(set) var emuSpeed = 60
     private static let EMU_SPEEDS = [40, 60, 100, 120]
     // 调试信息
@@ -159,6 +161,7 @@ final class NaviBridge: NSObject, ObservableObject {
     private var attached = false
     private let arrival = ArrivalPolicy()
     private var sessionCallbacks: NaviSessionCallbacks?
+    let drivingSurface = SDKDrivingSurface()
 
     override init() {
         super.init()
@@ -357,6 +360,31 @@ final class NaviBridge: NSObject, ObservableObject {
         body(self)
     }
 
+    func recordSDKMode(_ source: AMapNaviDriveManager, reported: Int, reason: Int) {
+        guard source === manager else { return }
+        let expected = navigating ? SDKDrivingMode.expected(simulation: emulating) : 0
+        if reason != 3 || sdkModeSample?.reported != reported || sdkModeSample?.expected != expected {
+            MapPipelineTrace.event("sdk-mode", ["state": reported, "expectedMode": expected, "reason": reason])
+            sdkModeSample = (reported, expected)
+        }
+        let interrupted = SDKDrivingMode.simulationInterrupted(
+            active: navigating, simulation: emulating, reported: reported)
+        if simulationInterrupted != interrupted { simulationInterrupted = interrupted }
+    }
+
+    @discardableResult func restartSimulation(ifOwner owner: UInt64?) -> Bool {
+        guard JourneyConfirmation.matches(owner, current: navigationOwner, active: navigating),
+              emulating, simulationInterrupted else { return false }
+        guard routeReady, selectedRouteID >= 0, !editingVias, !calculating, !recoveryBusy,
+              !RoutePlanningGeneration.shared.isBusy, !WebMotorSession.shared.running else {
+            extraInfo = "模拟路线已失效，请结束本次导航后重新规划"
+            return false
+        }
+        stop()
+        start(emulate: true)
+        return navigating
+    }
+
     private func invalidateArrival() {
         arriveSeq += 1
         showArrived = false
@@ -431,6 +459,7 @@ final class NaviBridge: NSObject, ObservableObject {
     /// 销毁重建一次，用新 key 重新初始化（导航、巡航中不动，等下次）
     func rebuildManager() {
         if navigating || cruising || WebMotorSession.shared.running { return }
+        drivingSurface.reset()
         if attached {
             let m = manager
             arrival.cancel(arrival.generation)
@@ -469,6 +498,7 @@ final class NaviBridge: NSObject, ObservableObject {
     /// earlier request cannot be reassigned to a different destination or mode.
     private func replaceIdleSDKManager() -> Bool {
         guard !navigating, !cruising else { return false }
+        drivingSurface.reset()
         regularMotorPlanPending = false
         regularMotorPlanManager = nil
         WebRouteMetadata.shared.stop()
@@ -490,6 +520,7 @@ final class NaviBridge: NSObject, ObservableObject {
     func releaseForWebMetadata() -> Bool {
         guard !navigating, !cruising else { return false }
         planSeq += 1; arrival.cancel(arrival.generation)
+        drivingSurface.reset()
         // Arrival may still be holding the SDK for its four-second banner.
         // Close callbacks before stopping it, so the handoff cannot leave an old
         // emulator alive or let its delayed clear erase the independent plan.
@@ -502,10 +533,18 @@ final class NaviBridge: NSObject, ObservableObject {
 
     // MARK: - 路线和导航
 
-    /// 现在的位置（高德坐标）：导航定位优先，其次手机定位
+    /// Only a current session may use its SDK position. An ended simulation must
+    /// never become the origin of the next real trip.
     func myPosition() -> (lat: Double, lng: Double)? {
-        if !myLat.isNaN { return (myLat, myLng) }
-        guard let l = LocationService.shared.location else { return nil }
+        let uptime = ProcessInfo.processInfo.systemUptime
+        if navigating, let received = navigationPose.lastSDKPositionAt,
+           (0...15).contains(uptime - received),
+           NavigationPosePolicy.validCoordinate(lat: myLat, lng: myLng) { return (myLat, myLng) }
+        let service = LocationService.shared
+        let now = Date()
+        guard service.readiness(at: now).usable, let l = service.location,
+              NavigationRecoveryCheckpoint.acceptsFix(lat: l.coordinate.latitude, lng: l.coordinate.longitude,
+                  accuracy: l.horizontalAccuracy, timestamp: l.timestamp, now: now) else { return nil }
         let g = MapGeo.wgsToGcj(l.coordinate.latitude, l.coordinate.longitude)
         return (g.lat, g.lng)
     }
@@ -553,6 +592,7 @@ final class NaviBridge: NSObject, ObservableObject {
         driveRecoveryNeedsFreshFix = false
         let holdingArrival = arrival.canClearArrival(arrival.generation)
         arrival.cancel(arrival.generation)
+        drivingSurface.reset()
         if holdingArrival { manager.stopNavi() }
         invalidateArrival()
         MapFeeder.shared.onNaviEnd()
@@ -744,7 +784,10 @@ final class NaviBridge: NSObject, ObservableObject {
         } else {
             selected = (manager.naviRouteID == routeID && manager.naviRoute != nil) || manager.selectNaviRoute(withRouteID: routeID)
         }
-        guard selected else { info = "高德未能选中这条路线，请重试"; return }
+        guard selected else {
+            failNavigationStart("高德未能选中这条路线，请重新规划")
+            return
+        }
         selectedRouteID = routeID
         routeSummary = "\(NaviBridge.distText(o.length))，约 \(NaviBridge.durText(o.timeS))"
         MapFeeder.shared.prepareRoute(key: "selected-\(routeID)", coords: o.coords.map { (lat: $0.latitude, lng: $0.longitude) })
@@ -775,23 +818,39 @@ final class NaviBridge: NSObject, ObservableObject {
         }
     }
 
+    var canStartNavigation: Bool {
+        routeReady && selectedRouteID >= 0 && !editingVias && !calculating && !recoveryBusy &&
+            !navigating && !cruising && !RoutePlanningGeneration.shared.isBusy && !WebMotorSession.shared.running
+    }
+
+    private func failNavigationStart(_ reason: String) {
+        routeReady = false; planFailed = true
+        routeOptions = []; selectedRouteID = -1; plannedGroup = nil
+        info = reason
+    }
+
     func start(emulate: Bool) {
-        guard routeReady, selectedRouteID >= 0, !editingVias, !navigating, !cruising, !WebMotorSession.shared.running else {
+        guard canStartNavigation else {
             if cruising { info = "巡航进行中，请先结束巡航，再开始导航" }
             return
         }
         if !emulate {
-            guard let fresh = freshRecoveryPosition(), let origin = plannedOrigin,
+            guard let fresh = freshRecoveryPosition() else {
+                driveRecoveryNeedsFreshFix = true
+                failNavigationStart(recoveryStatus.isEmpty ? "请等待新的手机定位，再重新规划" : recoveryStatus)
+                return
+            }
+            guard let origin = plannedOrigin,
                   Self.distM(origin.lat, origin.lng, fresh.lat, fresh.lng) <= 100 else {
-                routeReady = false; planFailed = true
-                info = "定位已过期或位置已变化，请重新规划后再开始导航"; return
+                driveRecoveryNeedsFreshFix = true
+                failNavigationStart("位置已变化，请从当前位置重新规划后再开始导航")
+                return
             }
         }
         driveRecoveryNeedsFreshFix = false
         attach()
         guard let vehicle = plannedVehicle, vehicle.mode == travelMode, configureSDKVehicle(vehicle) else {
-            routeReady = false; planFailed = true
-            info = "SDK 车辆配置已失效，请按原出行方式重新规划"
+            failNavigationStart("SDK 车辆配置已失效，请按原出行方式重新规划")
             return
         }
         // Stop a previous arrival hold before attaching a new trip's callbacks.
@@ -800,7 +859,8 @@ final class NaviBridge: NSObject, ObservableObject {
         if plannedGroup == nil,
            (manager.naviRouteID != selectedRouteID || manager.naviRoute == nil),
            !manager.selectNaviRoute(withRouteID: selectedRouteID) {
-            info = "高德未能恢复所选路线，请重新规划"; return
+            failNavigationStart("高德未能恢复所选路线，请重新规划")
+            return
         }
         resetState()
         invalidateArrival()
@@ -836,12 +896,14 @@ final class NaviBridge: NSObject, ObservableObject {
             }
         } else if !ok && arrival.acceptsGuidance(token) {
             finish("C", "导航没能开始")
+            emulating = false; emuPaused = false
+            failNavigationStart("导航没能开始，请重新规划后重试")
         }
     }
 
     /// 模拟导航：暂停 / 继续
     func toggleEmuPause() {
-        guard navigating, emulating else { return }
+        guard navigating, emulating, !simulationInterrupted else { return }
         emuPaused.toggle()
         if emuPaused { manager.pauseNavi(); speedMps = 0 } else { manager.resumeNavi() }   // 暂停时不再按车速往前推算距离
     }
@@ -910,6 +972,8 @@ final class NaviBridge: NSObject, ObservableObject {
             guard let event = event, arrival.complete(token, event: event) else { return }
             discardPendingRecovery()
         } else { arrival.cancel(token) }
+        drivingSurface.end(owner: token)
+        simulationInterrupted = false
         RideRecorder.shared.finish()
         LocationService.shared.setPrecise(false)
         MapFeeder.shared.onNaviEnd()
@@ -943,6 +1007,8 @@ final class NaviBridge: NSObject, ObservableObject {
     }
 
     private func resetState() {
+        simulationInterrupted = false
+        sdkModeSample = nil
         tripMeters = 0; tripMaxKmh = 0; tripStarted = Date(); tripPosition = nil
         navigationPose = NavigationPosePolicy()
         curDir = ""; curAngle = nil; angleKey = ""; lastRouteKey = ""
@@ -1701,7 +1767,9 @@ extension NaviBridge {
     // 位置和车速 → 圆屏车速、小地图位置
     @objc(driveManager:updateNaviLocation:)
     func mnLocation(_ m: AMapNaviDriveManager, location l: AMapNaviLocation?) {
-        guard arrival.acceptsGuidance(arrival.generation), let l = l, !cruising else { return }     // 巡航时用手机定位（onCruiseLocation）
+        guard m === manager, arrival.acceptsGuidance(arrival.generation), let l = l, !cruising else { return }     // 巡航时用手机定位（onCruiseLocation）
+        recordSDKMode(m, reported: m.naviMode.rawValue, reason: 3)
+        guard !simulationInterrupted else { return }
         let kmh = min(500, max(0, l.speed))
         speedKmhNow = kmh
         speedMps = emuPaused ? 0 : Double(kmh) / 3.6

@@ -26,7 +26,7 @@ production = [
     'AudioControlsView.swift', 'CallState.swift', 'SpeechVolumePolicy.swift',
     'NotificationSettingsView.swift', 'NotificationLinkState.swift',
     'DeviceDashboardView.swift', 'RoundDeviceState.swift', 'MapStylePolicy.swift',
-    'RouteCoverage.swift', 'RouteFlowPolicy.swift', 'Config.swift',
+    'RouteCoverage.swift', 'RouteFlowPolicy.swift', 'Config.swift', 'SDKDrivingSurface.swift',
 ]
 app_files = [root / 'ios' / 'MotoNav' / name for name in production]
 app_files += [root / 'ios' / 'previews' / name for name in ['AppPagesAdapters.swift', 'AppPagesPreview.swift']]

@@ -2,11 +2,16 @@ import Foundation
 
 @objc protocol AMapNaviDriveManagerDelegate {}
 @objc protocol AMapNaviDriveDataRepresentable {}
-final class AMapNaviDriveManager: NSObject {}
+final class AMapNaviDriveManager: NSObject {
+    enum Mode: Int { case none, gps, emulator }
+    var naviMode = Mode.none
+}
 final class AMapNaviRoute: NSObject {}
 final class AMapNaviSuggestChangeMainNaviRouteInfo: NSObject {}
 final class AMapNaviInfo: NSObject {}
-final class AMapNaviLocation: NSObject {}
+final class AMapNaviLocation: NSObject {
+    var timestamp: Date?
+}
 final class AMapNaviCameraInfo: NSObject {}
 final class AMapNaviTrafficFacilityInfo: NSObject {}
 final class AMapNaviCruiseInfo: NSObject {}
@@ -36,6 +41,7 @@ final class NaviBridge {
     func mnYaw(_ m: AMapNaviDriveManager) { calls.append("mnYaw") }
     func mnJam(_ m: AMapNaviDriveManager) { calls.append("mnJam") }
     func mnGps(_ m: AMapNaviDriveManager, strength: Int) { calls.append("mnGps") }
+    func recordSDKMode(_ m: AMapNaviDriveManager, reported: Int, reason: Int) { calls.append("sdk-mode:\(reported):\(reason)") }
     func mnSuggest(_ m: AMapNaviDriveManager, info s: AMapNaviSuggestChangeMainNaviRouteInfo?) { calls.append("mnSuggest") }
     func mnNaviRoute(_ m: AMapNaviDriveManager, route: AMapNaviRoute?) { calls.append("mnNaviRoute") }
     func mnNaviInfo(_ m: AMapNaviDriveManager, info n: AMapNaviInfo?) { calls.append("mnNaviInfo") }

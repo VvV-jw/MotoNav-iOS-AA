@@ -102,6 +102,15 @@ check(try fields(collector, "pose-issued").count == 2 && issuedPoseStage == "ble
 collector.event("pose-callback", ["queueWaitMs": 600])
 check(try fields(collector, "pose-callback")["queueWaitMs"] as? Double == 600,
       "SDK callback main-queue delay remains distinguishable from BLE delay")
+collector.event("sdk-mode", ["state": 1, "expectedMode": 2, "reason": 0,
+    "latitude": 31, "message": "private SDK text"])
+check(try fields(collector, "sdk-mode").count == 3 &&
+      fields(collector, "sdk-mode")["expectedMode"] as? Double == 2,
+      "SDK mode diagnostics retain numerical actual and expected modes without raw text or coordinates")
+collector.event("pose-callback", ["queueWaitMs": 600, "fixAgeMs": 60_000, "timestamp": Date()])
+check(try fields(collector, "pose-callback").count == 2 &&
+      fields(collector, "pose-callback")["fixAgeMs"] as? Double == 60_000,
+      "Fix age is measured separately from delivery latency without exporting timestamps")
 
 let screen = PipelineDiagnostics.screenFields(["S", "13.6", "73.5", "23", "80", "48.2", "2.5", "1", "45", "2"])!
 collector.event("screen-stats", screen)

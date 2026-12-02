@@ -62,7 +62,7 @@ def parse_openstep(text):
 def main():
     expected = (ROOT / "RELEASE_VERSION").read_text().strip()
     expected_build = (ROOT / "BUILD_NUMBER").read_text().strip()
-    assert expected == "0.15.35" and expected_build == "35", "Unexpected isolated-port version"
+    assert expected == "0.15.36" and expected_build == "36", "Unexpected isolated-port version"
     project = parse_openstep(PROJECT.read_text(encoding="utf-8"))
     objects = project["objects"]
     root = objects[project["rootObject"]]
@@ -135,7 +135,7 @@ def main():
         if entry.parent.parent.name == "call-audio":
             assert "ios/tests/call-audio/run.sh" in tests
             assert (ROOT / "ios/tests/call-audio/run.sh").is_file()
-        elif entry.parent.name in ("call-audio", "gta-vector", "cruise-map-recovery", "aa-raster", "quality-aa6", "preparation-recovery", "preparation-stress", "diagnostics-aa8", "ride-store-aa9", "journeys-aa10", "traffic-lights"):
+        elif entry.parent.name in ("call-audio", "gta-vector", "cruise-map-recovery", "aa-raster", "quality-aa6", "preparation-recovery", "preparation-stress", "diagnostics-aa8", "ride-store-aa9", "journeys-aa10", "traffic-lights", "navigation-start-aa36", "navigation-surface-aa36"):
             assert f"ios/tests/{entry.parent.name}/run.sh" in tests
             assert entry.with_name("run.sh").is_file()
         elif entry.parent.name == "parity-015":
