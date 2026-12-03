@@ -364,7 +364,9 @@ final class AppPagesUITests: XCTestCase {
         let failure = app.descendants(matching: .any)
             .matching(identifier: "navigation.start.failure").firstMatch
         XCTAssertTrue(failure.waitForExistence(timeout: 3))
-        XCTAssertTrue(failure.label.contains("定位尚未更新"))
+        let failureMessage = app.staticTexts["定位尚未更新：请等待新的手机定位，再重新规划"]
+        XCTAssertTrue(failureMessage.waitForExistence(timeout: 3),
+                      "The rejected-start reason must be visible:\n\(app.debugDescription)")
         XCTAssertFalse(start.isEnabled)
         XCTAssertFalse(app.buttons["home.route.1"].exists,
                        "Retained route cards cannot obscure the rejected start")
